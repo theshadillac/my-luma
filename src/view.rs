@@ -1751,11 +1751,14 @@ fn glass_clock(
     };
     let block = date_height + clock_height + forecast_height;
     let centred = top + (bottom - top - block) / 2.;
+    // Upper left: the block sits in the corner, its lines left-aligned, on Home and Ambient.
+    let corner = state.preferences.clock_position == crate::model::ClockPosition::UpperLeft;
     let home_y = (centred
         + match state.preferences.clock_position {
             crate::model::ClockPosition::Higher => -72.,
             crate::model::ClockPosition::Default => 0.,
             crate::model::ClockPosition::Lower => 52.,
+            crate::model::ClockPosition::UpperLeft => top - centred,
         })
     .clamp(CEILING, (bottom - block).max(CEILING));
     // The block's width: the widest of date, time and forecast.
@@ -1771,12 +1774,17 @@ fn glass_clock(
         face_width
             .max(date_width)
             .max(if days.is_some() { FORECAST_WIDTH } else { 0. });
+    const PAD_X: f32 = 120.;
+    let block_left = if corner {
+        PAD_X
+    } else {
+        960. - block_width / 2.
+    };
     // Each stop as an offset from Home's position, with comfortable padding in the corners.
     let offset = |spot: AmbientSpot| {
-        const PAD_X: f32 = 120.;
         const PAD_Y: f32 = 96.;
-        let left = PAD_X - (960. - block_width / 2.);
-        let right = 1920. - PAD_X - block_width - (960. - block_width / 2.);
+        let left = PAD_X - block_left;
+        let right = 1920. - PAD_X - block_width - block_left;
         let up = PAD_Y - home_y;
         let down = 1080. - PAD_Y - block - home_y;
         match spot {
@@ -1798,8 +1806,16 @@ fn glass_clock(
         )
     });
     // OLED pixel shift: on Home (not Ambient, which moves the block anyway) the block steps
-    // through eight spots a few pixels apart, one every three minutes.
-    let (dx, dy) = if stops.is_none() && state.preferences.pixel_shift {
+    // through eight spots a few pixels apart, one every three minutes. Ambient in the corner
+    // always steps, three times as far.
+    let drift = if stops.is_some() && corner {
+        3. * (1. - homeward)
+    } else if stops.is_none() && state.preferences.pixel_shift {
+        1.
+    } else {
+        0.
+    };
+    let (dx, dy) = if drift > 0. {
         const SPOTS: [(f32, f32); 8] = [
             (0., 0.),
             (4., -3.),
@@ -1811,17 +1827,26 @@ fn glass_clock(
             (1., -5.),
         ];
         let (x, y) = SPOTS[(now.unix_timestamp() / 180).rem_euclid(8) as usize];
-        (dx + x, dy + y)
+        (dx + x * drift, dy + y * drift)
     } else {
         (dx, dy)
     };
     let mut y = home_y + dy;
+    // Where a line of width `width` starts: centred in the block, or at its left edge.
+    let anchor = block_left + dx;
+    let place = |width: f32| {
+        if corner {
+            anchor
+        } else {
+            anchor + (block_width - width) / 2.
+        }
+    };
     // A soft dark halo behind the date and time keeps them readable on bright wallpapers;
     // on dark ones it disappears into the picture.
     let halo = opacity.min(1.);
     out.shadow(
         Rect::new(
-            960. + dx - block_width / 2. + 40.,
+            anchor + 40.,
             y + 36.,
             block_width - 80.,
             date_height + clock_height - 56.,
@@ -1837,7 +1862,7 @@ fn glass_clock(
         let width = assets.width(&date, date_style) + 1.;
         out.text(
             date,
-            Rect::new(960. + dx - width / 2., y, width, 28.),
+            Rect::new(place(width), y, width, 28.),
             date_style,
             c(0xf5f5f5, (0.82 * opacity).min(1.)),
             false,
@@ -1847,19 +1872,19 @@ fn glass_clock(
     match face {
         ClockStyle::Glass => {
             let width = assets.width(&clock, fitted) + 2.;
-            let rect = Rect::new(960. + dx - width / 2., y, width, clock_height);
+            let rect = Rect::new(place(width), y, width, clock_height);
             glass_text(out, &clock, rect, fitted, opacity);
         }
         ClockStyle::Thin | ClockStyle::Bold => {
             let width = assets.width(&clock, fitted) + 2.;
-            let rect = Rect::new(960. + dx - width / 2., y, width, clock_height);
+            let rect = Rect::new(place(width), y, width, clock_height);
             solid_text(out, &clock, rect, fitted, 0.9 * opacity);
         }
         ClockStyle::Stacked => {
             let line = fitted.size * 1.02;
             for (index, (part, alpha)) in [(hours, 0.92), (minutes, 0.6)].into_iter().enumerate() {
                 let width = assets.width(part, fitted) + 2.;
-                let rect = Rect::new(960. + dx - width / 2., y + index as f32 * line, width, line);
+                let rect = Rect::new(place(width), y + index as f32 * line, width, line);
                 solid_text(out, part, rect, fitted, alpha * opacity);
             }
         }
@@ -1867,7 +1892,10 @@ fn glass_clock(
             out,
             face,
             now,
-            (960. + dx, y + clock_height / 2.),
+            (
+                place(clock_height) + clock_height / 2.,
+                y + clock_height / 2.,
+            ),
             clock_height / 2.,
             opacity,
         ),
@@ -1879,7 +1907,7 @@ fn glass_clock(
             state,
             assets,
             days,
-            960. + dx - FORECAST_WIDTH / 2.,
+            place(FORECAST_WIDTH),
             y + 22.,
             opacity,
         );

@@ -247,7 +247,8 @@ impl ClockSize {
     }
 }
 
-/// Where Home's clock block sits vertically (fork option, glass clock).
+/// Where Home's clock block sits (fork option, glass clock): higher, centred or lower, or
+/// left-aligned in the upper-left corner, where ambient keeps it too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ClockPosition {
@@ -255,15 +256,17 @@ pub enum ClockPosition {
     #[default]
     Default,
     Lower,
+    UpperLeft,
 }
 
 impl ClockPosition {
-    pub const ALL: [Self; 3] = [Self::Higher, Self::Default, Self::Lower];
+    pub const ALL: [Self; 4] = [Self::Higher, Self::Default, Self::Lower, Self::UpperLeft];
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Higher => "positionHigher",
             Self::Default => "positionDefault",
             Self::Lower => "positionLower",
+            Self::UpperLeft => "positionUpperLeft",
         }
     }
     pub fn next(self) -> Self {
@@ -278,6 +281,7 @@ fn deserialize_clock_position<'de, D: serde::Deserializer<'de>>(
         match serde_json::Value::deserialize(deserializer)?.as_str() {
             Some("higher") => ClockPosition::Higher,
             Some("lower") => ClockPosition::Lower,
+            Some("upper-left") => ClockPosition::UpperLeft,
             _ => ClockPosition::Default,
         },
     )

@@ -4929,6 +4929,23 @@
     "cs": "Níže",
     "ca": "Més avall"
   },
+  "positionUpperLeft": {
+    "en": "Upper left",
+    "de": "Oben links",
+    "es": "Arriba a la izquierda",
+    "zh": "左上角",
+    "zh-tw": "左上角",
+    "pt": "Canto superior esquerdo",
+    "it": "In alto a sinistra",
+    "ru": "Вверху слева",
+    "pl": "Lewy górny róg",
+    "fr": "En haut à gauche",
+    "vi": "Góc trên bên trái",
+    "nl": "Linksboven",
+    "sv": "Uppe till vänster",
+    "cs": "Vlevo nahoře",
+    "ca": "A dalt a l'esquerra"
+  },
   "quickSettings": {
     "en": "Quick settings",
     "de": "Schnelleinstellungen",

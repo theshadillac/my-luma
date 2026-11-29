@@ -4301,6 +4301,72 @@ fn ambient_screen_fades_home_then_tours_the_corners() {
 }
 
 #[test]
+fn upper_left_clock_sits_in_the_corner_on_home_and_stays_there_in_ambient() {
+    use crate::model::{ClockPosition, ClockStyle};
+    use crate::state::{AMBIENT_DRIFT_EVERY, AmbientSpot};
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    with_forecast(&mut state);
+    state.preferences.glass_clock = true;
+    state.preferences.show_forecast = true;
+    state.preferences.show_date = true;
+    state.preferences.pixel_shift = false;
+    state.preferences.ambient_minutes = 2;
+    let lines = |state: &State| {
+        let draws = scene(state).draw;
+        let clock = draws.iter().find_map(|draw| match draw {
+            crate::renderer::Draw::Text(value, rect, style, color, _)
+                if value.contains(':') && style.size > 80. && color[0] > 0.5 =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        });
+        let date = draws
+            .iter()
+            .find_map(|draw| match draw {
+                crate::renderer::Draw::Text(_, rect, style, _, _)
+                    if (style.size - 20.8).abs() < 0.01 && rect.y < 300. =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        (clock, date)
+    };
+    let (centred, _) = lines(&state);
+    let centred = centred.unwrap();
+    state.preferences.clock_position = ClockPosition::UpperLeft;
+    let (clock, date) = lines(&state);
+    let clock = clock.unwrap();
+    // Left-aligned in the corner, above where the centred clock was.
+    assert_eq!(clock.x, 120.);
+    assert_eq!(date.x, clock.x, "the date lines up with the time");
+    assert!(clock.y <= centred.y);
+    // Ambient keeps it in the corner: no tour, only a small drift every three minutes.
+    for minute in 1..8 {
+        state.ambient = Some(
+            Instant::now() - Duration::from_secs_f32(minute as f32 * AMBIENT_DRIFT_EVERY + 30.),
+        );
+        assert_eq!(
+            state.ambient_stops(),
+            (AmbientSpot::Home, AmbientSpot::Home, 1.)
+        );
+        let moved = lines(&state).0.unwrap();
+        assert!((moved.x - clock.x).abs() <= 15. && (moved.y - clock.y).abs() <= 15.);
+    }
+    // Analog faces sit in the corner too.
+    state.ambient = None;
+    state.preferences.clock_style = ClockStyle::Ring;
+    let (_, date) = lines(&state);
+    assert_eq!(date.x, 120.);
+    // Clock → Position reaches Upper left after Lower, then wraps to Higher.
+    assert_eq!(ClockPosition::Lower.next(), ClockPosition::UpperLeft);
+    assert_eq!(ClockPosition::UpperLeft.next(), ClockPosition::Higher);
+}
+
+#[test]
 fn ambient_fades_and_glides_redraw_every_changed_frame() {
     use crate::state::AMBIENT_DRIFT_EVERY;
     use std::time::{Duration, Instant};
@@ -4604,7 +4670,7 @@ fn clock_position_and_size_move_and_scale_the_glass_clock_without_reaching_the_f
     state.subpage = Some(crate::state::Subpage::Clock);
     state.focus = Target::ClockPosition;
     assert_eq!(state.activate(), vec![Effect::Save]);
-    assert_eq!(state.preferences.clock_position, ClockPosition::Higher);
+    assert_eq!(state.preferences.clock_position, ClockPosition::UpperLeft);
 }
 
 fn scene_at(state: &State, now: time::OffsetDateTime) -> view::Scene {

@@ -1078,7 +1078,8 @@ impl State {
             return (AmbientSpot::Home, AmbientSpot::Home, 1.);
         };
         let step = (elapsed / AMBIENT_DRIFT_EVERY) as usize;
-        if step == 0 {
+        // A clock in the upper-left corner stays there (the view drifts it a little).
+        if step == 0 || self.preferences.clock_position == crate::model::ClockPosition::UpperLeft {
             return (AmbientSpot::Home, AmbientSpot::Home, 1.);
         }
         let stop = |step: usize| {
