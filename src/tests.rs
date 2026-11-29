@@ -5433,6 +5433,7 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
             brand,
             app_title,
             logo: None,
+            title_params: None,
         };
     let mut rows = state.spotlight.rows.clone();
     rows[2].items[0].offers = vec![
@@ -5452,6 +5453,20 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
     assert_eq!(
         state.activate(),
         vec![Effect::Launch("com.britbox.us".into())]
+    );
+    // With launch params for its title, the app opens straight at it.
+    let mut rows = state.spotlight.rows.clone();
+    rows[2].items[0].offers = vec![crate::plex::Offer {
+        title_params: Some(serde_json::json!({"contentTarget": "m=x"})),
+        ..offer("netflix", Some("netflix"), "Netflix")
+    }];
+    state.spotlight_loaded(Ok(rows));
+    assert_eq!(
+        state.activate(),
+        vec![Effect::LaunchTitle(
+            "netflix".into(),
+            serde_json::json!({"contentTarget": "m=x"})
+        )]
     );
     // Back to Apps, then Spotlight again: no reload yet.
     state.focus = Target::DrawerTab(1);

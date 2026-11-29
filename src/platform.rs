@@ -225,6 +225,8 @@ pub enum Request {
     Refresh,
     RefreshInputs,
     Launch(String),
+    /// An app opened at one title, with the params that app understands.
+    LaunchTitle(String, Value),
     Uninstall(String),
     SyncSplash(String),
     Recent {
@@ -377,6 +379,20 @@ impl Platform {
                         });
                         Response::Uninstalled { id, result }
                     }
+                    Request::LaunchTitle(id, params) => Response::Launched {
+                        result: if !webos {
+                            Ok(())
+                        } else if !valid_app_id(&id) || !params.is_object() {
+                            Err("Invalid application identifier".into())
+                        } else {
+                            call(
+                                "luna://com.webos.applicationManager/launch",
+                                json!({"id": id, "params": params}),
+                            )
+                            .map(|_| ())
+                        },
+                        id,
+                    },
                     Request::Launch(id) => Response::Launched {
                         result: if webos {
                             if crate::scroll_preview::is_placeholder(&id) {

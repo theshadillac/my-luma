@@ -43,6 +43,9 @@ pub struct Offer {
     pub app_title: &'static str,
     /// Plex's logo for the service, saved on the TV.
     pub logo: Option<PathBuf>,
+    /// Launch params that open the app at this title, where the app is known to accept them
+    /// (Netflix, Prime Video, Apple TV movies); None opens the app's home.
+    pub title_params: Option<Value>,
 }
 
 /// Stephen's services, best first: Plex's names for each, the Lume brand, the app's title.
@@ -411,6 +414,9 @@ impl Client {
             brand: *brand,
             app_title,
             logo: file.exists().then_some(file),
+            title_params: entry["web"]
+                .as_str()
+                .and_then(|web| title_params(platform, web)),
         })
     }
 
@@ -785,13 +791,53 @@ fn offer_entries(reply: &Value) -> Vec<Value> {
             .as_str()
             .or(offer["platformIcon"].as_str())
             .unwrap_or_default();
+        let web = offer["platformInfo"]["web"]["url"]
+            .as_str()
+            .filter(|url| url.len() < 400)
+            .unwrap_or_default();
         offers.push((
             rank,
-            serde_json::json!({ "platform": platform, "logo": logo }),
+            serde_json::json!({ "platform": platform, "logo": logo, "web": web }),
         ));
     }
     offers.sort_by_key(|(rank, _)| *rank);
     offers.into_iter().map(|(_, offer)| offer).collect()
+}
+
+/// The launch params that open a title in its app, from Plex's web link for it. Only forms
+/// tested on Stephen's G5: Netflix, Prime Video, and Apple TV movies and shows.
+fn title_params(platform: &str, web: &str) -> Option<Value> {
+    let id_after = |marker: &str, allowed: &dyn Fn(char) -> bool| {
+        let rest = &web[web.find(marker)? + marker.len()..];
+        let id: String = rest.chars().take_while(|c| allowed(*c)).collect();
+        (!id.is_empty() && id.len() <= 80).then_some(id)
+    };
+    match platform {
+        "netflix" => {
+            let id = id_after("netflix.com/title/", &|c| c.is_ascii_digit())
+                .or_else(|| id_after("netflix.com/us/title/", &|c| c.is_ascii_digit()))?;
+            Some(serde_json::json!({
+                "contentTarget": format!("m=https://www.netflix.com/title/{id}&source_type=4")
+            }))
+        }
+        "amazon-prime-video" | "amazon" => {
+            let gti = id_after("amzn1.dv.gti.", &|c| c.is_ascii_hexdigit() || c == '-')?;
+            Some(serde_json::json!({
+                "contentTarget": format!("amzn1.dv.gti.{gti}"),
+                "source": "lg"
+            }))
+        }
+        "apple-tv" | "appletv" | "apple-tv-plus" => {
+            let path = id_after("https://tv.apple.com/", &|c| {
+                c.is_ascii_alphanumeric() || "-_./".contains(c)
+            })?;
+            path.split('/')
+                .nth(1)
+                .is_some_and(|kind| kind == "movie" || kind == "show")
+                .then(|| serde_json::json!({ "contentTarget": format!("https://tv.apple.com/{path}") }))
+        }
+        _ => None,
+    }
 }
 
 fn valid_token(token: &str) -> bool {
@@ -1051,6 +1097,52 @@ mod tests {
         assert_eq!(platforms, ["appletv", "cbs", "youtube"]);
         assert_eq!(offers[0]["logo"], "https://provider-static.plex.tv/a.png");
         assert!(discover_key("5d9c08742192ba001f311a5d"));
+        assert_eq!(
+            title_params("netflix", "https://www.netflix.com/us/title/81661161"),
+            Some(
+                json!({"contentTarget": "m=https://www.netflix.com/title/81661161&source_type=4"})
+            )
+        );
+        assert_eq!(
+            title_params(
+                "amazon-prime-video",
+                "https://www.amazon.com/gp/video/detail?gti=amzn1.dv.gti.60971356-22c2-448e-ae08-fbe5ce96389e&linkCode=ll2"
+            ),
+            Some(
+                json!({"contentTarget": "amzn1.dv.gti.60971356-22c2-448e-ae08-fbe5ce96389e", "source": "lg"})
+            )
+        );
+        assert_eq!(
+            title_params(
+                "apple-tv",
+                "https://tv.apple.com/us/movie/dune/umc.cmc.2l7qj9p33t3jww1roxi8cgiw5?itscg=30200"
+            ),
+            Some(
+                json!({"contentTarget": "https://tv.apple.com/us/movie/dune/umc.cmc.2l7qj9p33t3jww1roxi8cgiw5"})
+            )
+        );
+        assert_eq!(
+            title_params(
+                "apple-tv",
+                "https://tv.apple.com/us/show/yellowjackets/umc.cmc.3r0gi7bohabc183116w6r7t0z?a=1"
+            ),
+            Some(
+                json!({"contentTarget": "https://tv.apple.com/us/show/yellowjackets/umc.cmc.3r0gi7bohabc183116w6r7t0z"})
+            )
+        );
+        // Anything else from Apple, and services with no known form, open the app's home.
+        assert_eq!(
+            title_params("apple-tv", "https://tv.apple.com/us/channel/x"),
+            None
+        );
+        assert_eq!(
+            title_params("disney-plus", "https://www.disneyplus.com/video/x"),
+            None
+        );
+        assert_eq!(
+            title_params("netflix", "https://www.netflix.com/browse"),
+            None
+        );
         assert!(!discover_key("101"));
     }
 

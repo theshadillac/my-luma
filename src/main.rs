@@ -337,6 +337,29 @@ fn effects(
                     platform.send(Request::Refresh);
                 }
             }
+            Effect::LaunchTitle(id, params) => {
+                if state.launching {
+                    continue;
+                }
+                if platform.webos {
+                    state.launching = true;
+                    state.notify(state.preferences.language.t("opening"));
+                    platform.send(Request::LaunchTitle(id, params));
+                } else {
+                    let title = state
+                        .inventory
+                        .apps
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map_or(id.as_str(), |app| app.title.as_str());
+                    state.notify(
+                        state
+                            .preferences
+                            .language
+                            .format("desktopPreview", &[("app", title)]),
+                    );
+                }
+            }
             Effect::Launch(id) => {
                 if scroll_preview::is_placeholder(&id) {
                     state.notify(state.preferences.language.t("scrollTestOnly"));

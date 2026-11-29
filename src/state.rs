@@ -424,6 +424,8 @@ pub enum Effect {
     /// Refresh apps: read the inventory and every app icon again.
     Reload,
     Launch(String),
+    /// Opens an app at one title: the app id and the launch params it understands.
+    LaunchTitle(String, serde_json::Value),
     Uninstall(String),
     DeleteWallpaper(String),
     /// Ask Unsplash for Discover suggestions.
@@ -3781,14 +3783,18 @@ impl State {
             // its row's service (the network row opens YouTube TV, found by its title, as it
             // has no brand); otherwise Plex.
             Target::SpotlightCard(row, column) => {
-                if let Some((_, app)) = self
+                if let Some((offer, app)) = self
                     .spotlight
                     .rows
                     .get(row)
                     .and_then(|row| row.items.get(column))
                     .and_then(|item| self.card_offer(item))
                 {
-                    return vec![Effect::Launch(app)];
+                    // Straight to the title where the app is known to accept it.
+                    return vec![match &offer.title_params {
+                        Some(params) => Effect::LaunchTitle(app, params.clone()),
+                        None => Effect::Launch(app),
+                    }];
                 }
                 let service = self.spotlight.rows.get(row).and_then(|row| row.service);
                 let app = if service == Some(crate::plex::YOUTUBE_TV) {
