@@ -5355,6 +5355,7 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
         progress: 0.5,
         poster_path: None,
         poster: None,
+        offers: Vec::new(),
     };
     state.spotlight_loaded(Ok(vec![
         crate::plex::Row {
@@ -5425,6 +5426,33 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
         state.activate(),
         vec![Effect::Launch("youtube.leanback.ytv.v1".into())]
     );
+    // A card's own services come first: the first one installed, best first.
+    let offer =
+        |platform: &str, brand: Option<&'static str>, app_title: &'static str| crate::plex::Offer {
+            platform: platform.into(),
+            brand,
+            app_title,
+            logo: None,
+        };
+    let mut rows = state.spotlight.rows.clone();
+    rows[2].items[0].offers = vec![
+        offer("britbox", None, "BritBox"),
+        offer("netflix", Some("netflix"), "Netflix"),
+        offer("cbs", None, "YouTube TV"),
+    ];
+    state.spotlight_loaded(Ok(rows));
+    state.focus = Target::SpotlightCard(2, 0);
+    state.inventory.apps.retain(|app| app.title != "BritBox");
+    assert!(state.inventory.apps.iter().any(|app| app.id == "netflix"));
+    assert_eq!(state.activate(), vec![Effect::Launch("netflix".into())]);
+    let mut britbox = state.inventory.apps[0].clone();
+    britbox.id = "com.britbox.us".into();
+    britbox.title = "BritBox".into();
+    state.inventory.apps.push(britbox);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch("com.britbox.us".into())]
+    );
     // Back to Apps, then Spotlight again: no reload yet.
     state.focus = Target::DrawerTab(1);
     let c = controls(&state);
@@ -5464,6 +5492,7 @@ fn the_drawer_can_open_on_spotlight() {
             progress: 0.,
             poster_path: None,
             poster: None,
+            offers: Vec::new(),
         }],
     }]));
     state.return_home();
@@ -5503,6 +5532,7 @@ fn every_spotlight_row_is_reachable_with_down() {
                     progress: 0.,
                     poster_path: None,
                     poster: None,
+                    offers: Vec::new(),
                 })
                 .collect(),
         })

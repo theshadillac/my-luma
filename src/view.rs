@@ -2885,6 +2885,14 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
                     );
                 }
             }
+            // The service it streams on, as Plex's logo in the corner.
+            if let Some((offer, _)) = state.card_offer(item)
+                && let Some(logo) = &offer.logo
+            {
+                let badge = Rect::new(rect.x + w - 54., rect.y + 10., 44., 44.);
+                out.shadow(badge, 10., 8., 2., 0.35);
+                out.image(logo.to_string_lossy().into_owned(), badge, 10., false);
+            }
             if item.progress > 0. {
                 let bar = Rect::new(rect.x + 10., rect.y + h - 16., w - 20., 6.);
                 out.shape(bar, 3., c(0x000000, 0.55));

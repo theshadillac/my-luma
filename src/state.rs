@@ -1772,6 +1772,29 @@ impl State {
     }
 
     /// Spotlight's rows arrived (or why not). A failed refresh keeps the rows already shown.
+    /// The first of a card's services whose app is installed, with that app's id.
+    pub fn card_offer<'a>(
+        &self,
+        item: &'a crate::plex::Item,
+    ) -> Option<(&'a crate::plex::Offer, String)> {
+        item.offers.iter().find_map(|offer| {
+            let installed = |id: &str| self.inventory.apps.iter().any(|app| app.id == id);
+            offer
+                .brand
+                .and_then(crate::branding::for_key)
+                .and_then(|brand| brand.ids.iter().find(|id| installed(id)))
+                .map(|id| (*id).to_string())
+                .or_else(|| {
+                    self.inventory
+                        .apps
+                        .iter()
+                        .find(|app| app.title.trim().eq_ignore_ascii_case(offer.app_title))
+                        .map(|app| app.id.clone())
+                })
+                .map(|app| (offer, app))
+        })
+    }
+
     pub fn spotlight_loaded(&mut self, result: Result<Vec<crate::plex::Row>, String>) {
         self.spotlight.loading = false;
         self.spotlight.loaded = Some(Instant::now());
@@ -3754,8 +3777,19 @@ impl State {
             Target::DrawerTab(tab) => return self.select_drawer_tab(tab == 1),
             // Apps take no links to a title from other apps: a card in a service's row opens
             // that service's app when installed, every other card opens Plex.
-            // The network row opens YouTube TV, found by its title (it has no brand).
-            Target::SpotlightCard(row, _) => {
+            // A card opens the first of the user's services its title streams on; otherwise
+            // its row's service (the network row opens YouTube TV, found by its title, as it
+            // has no brand); otherwise Plex.
+            Target::SpotlightCard(row, column) => {
+                if let Some((_, app)) = self
+                    .spotlight
+                    .rows
+                    .get(row)
+                    .and_then(|row| row.items.get(column))
+                    .and_then(|item| self.card_offer(item))
+                {
+                    return vec![Effect::Launch(app)];
+                }
                 let service = self.spotlight.rows.get(row).and_then(|row| row.service);
                 let app = if service == Some(crate::plex::YOUTUBE_TV) {
                     self.inventory

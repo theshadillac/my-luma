@@ -28,7 +28,46 @@ pub struct Item {
     pub(crate) poster_path: Option<String>,
     /// The poster saved on the TV, once fetched.
     pub poster: Option<PathBuf>,
+    /// Where it streams among Stephen's services, best first (Discover titles only).
+    pub offers: Vec<Offer>,
 }
+
+/// One of Stephen's services a title streams on (subscription or free).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Offer {
+    /// Plex's name for it ("netflix", "cbs").
+    pub platform: String,
+    /// The Lume brand whose app opens it, when Lume knows the app's ids.
+    pub brand: Option<&'static str>,
+    /// The app's title, to find apps without a brand (YouTube TV, BritBox).
+    pub app_title: &'static str,
+    /// Plex's logo for the service, saved on the TV.
+    pub logo: Option<PathBuf>,
+}
+
+/// Stephen's services, best first: Plex's names for each, the Lume brand, the app's title.
+/// Broadcast networks open YouTube TV.
+const SERVICES: [(&[&str], Option<&str>, &str); 7] = [
+    (&["netflix"], Some("netflix"), "Netflix"),
+    (
+        &["apple-tv", "appletv", "apple-tv-plus"],
+        Some("apple-tv"),
+        "Apple TV",
+    ),
+    (
+        &["amazon-prime-video", "amazon"],
+        Some("prime-video"),
+        "Prime Video",
+    ),
+    (&["disney-plus"], Some("disney-plus"), "Disney+"),
+    (&["britbox"], None, "BritBox"),
+    (&["nbc", "abc", "cbs", "fox"], None, "YouTube TV"),
+    (&["youtube"], Some("youtube"), "YouTube"),
+];
+/// How long a title's services are trusted before asking Plex again.
+const OFFERS_STALE: u64 = 24 * 60 * 60;
+/// Titles whose services are asked for at once.
+const OFFER_WORKERS: usize = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
@@ -60,7 +99,15 @@ const DISCOVER_HUBS: [&str; 4] = [
 ];
 const DISCOVER_LATE: [&str; 1] = ["home.top_watchlisted"];
 /// Services whose trending rows Stephen doesn't want.
-const SKIPPED_SERVICES: [&str; 4] = ["paramount-plus", "paramount-network", "amc", "aande"];
+const SKIPPED_SERVICES: [&str; 7] = [
+    "paramount-plus",
+    "paramount-network",
+    "amc",
+    "aande",
+    "sundance-now",
+    "max",
+    "hbo-max",
+];
 /// Services always asked for, in this order, even when Plex's home doesn't list them.
 const WANTED_SERVICES: [(&str, &str); 2] = [
     ("netflix", "Trending on Netflix"),
@@ -269,6 +316,122 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Finds which of Stephen's services each Discover title streams on, a few titles at a
+    /// time, remembering the answers for a day in `cache` and the services' logos in `logos`.
+    /// Returns whether any card gained services.
+    pub fn fill_offers(&self, rows: &mut [Row], cache: &Path, logos: &Path) -> bool {
+        let Some(token) = self.token() else {
+            return false;
+        };
+        let started = Instant::now();
+        let now = unix_now();
+        let mut known: serde_json::Map<String, Value> = std::fs::read(cache)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        known.retain(|_, entry| {
+            now.saturating_sub(entry["at"].as_u64().unwrap_or(0)) < OFFERS_STALE
+        });
+        let mut wanted: Vec<String> = rows
+            .iter()
+            .flat_map(|row| &row.items)
+            .map(|item| item.key.clone())
+            .filter(|key| discover_key(key) && !known.contains_key(key))
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        let asked = wanted.len();
+        let next = std::sync::Mutex::new(wanted.into_iter());
+        let found = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..OFFER_WORKERS {
+                scope.spawn(|| {
+                    while let Some(key) = next.lock().ok().and_then(|mut keys| keys.next()) {
+                        let path = format!("/library/metadata/{key}/availabilities");
+                        // A failure is not remembered, so the next refresh asks again.
+                        if let Ok(reply) = self.get_json(&discover_base(), &token, &path)
+                            && let Ok(mut found) = found.lock()
+                        {
+                            found.push((key, offer_entries(&reply)));
+                        }
+                    }
+                });
+            }
+        });
+        for (key, offers) in found.into_inner().unwrap_or_default() {
+            known.insert(key, serde_json::json!({ "at": now, "offers": offers }));
+        }
+        if asked > 0
+            && let Ok(bytes) = serde_json::to_vec(&known)
+        {
+            let _ = std::fs::write(cache, bytes);
+        }
+        let _ = std::fs::create_dir_all(logos);
+        let mut changed = false;
+        for item in rows.iter_mut().flat_map(|row| row.items.iter_mut()) {
+            let Some(entries) = known
+                .get(&item.key)
+                .and_then(|entry| entry["offers"].as_array())
+            else {
+                continue;
+            };
+            let offers: Vec<Offer> = entries
+                .iter()
+                .filter_map(|entry| self.offer(entry, logos))
+                .collect();
+            if offers != item.offers {
+                item.offers = offers;
+                changed = true;
+            }
+        }
+        eprintln!(
+            "Luma spotlight: services for {asked} titles in {} ms",
+            started.elapsed().as_millis()
+        );
+        changed
+    }
+
+    /// One remembered service as an Offer, saving its logo the first time.
+    fn offer(&self, entry: &Value, logos: &Path) -> Option<Offer> {
+        let platform = entry["platform"].as_str()?;
+        let (_, brand, app_title) = SERVICES
+            .iter()
+            .find(|(names, _, _)| names.contains(&platform))?;
+        let file = logos.join(format!("{platform}.png"));
+        if !file.exists()
+            && let Some(url) = entry["logo"].as_str()
+            && let Ok(bytes) = self.download(url)
+        {
+            let _ = std::fs::write(&file, bytes);
+        }
+        Some(Offer {
+            platform: platform.to_owned(),
+            brand: *brand,
+            app_title,
+            logo: file.exists().then_some(file),
+        })
+    }
+
+    /// A logo from Plex's own image host; nothing else is fetched.
+    fn download(&self, url: &str) -> Result<Vec<u8>, String> {
+        if !url.starts_with("https://provider-static.plex.tv/") || url.len() > 300 {
+            return Err("Not a Plex logo".into());
+        }
+        let mut response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|_| "A logo couldn't be loaded")?;
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(POSTER_LIMIT)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "A logo couldn't be loaded")?;
+        Ok(bytes)
     }
 
     /// Plex's discovery rows for the services chosen in the user's Plex account.
@@ -583,6 +746,54 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows
 }
 
+/// Discover's ids are 24 hex digits; the home server's are numbers.
+fn discover_key(key: &str) -> bool {
+    key.len() == 24 && key.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// A title's services among Stephen's, best first, each once: subscription or free only (no
+/// rentals or purchases), with Plex's logo for each.
+fn offer_entries(reply: &Value) -> Vec<Value> {
+    let mut offers: Vec<(usize, Value)> = Vec::new();
+    for offer in reply["MediaContainer"]["Availability"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if !matches!(offer["offerType"].as_str(), Some("subscription" | "free")) {
+            continue;
+        }
+        let Some(platform) = offer["platform"].as_str() else {
+            continue;
+        };
+        let Some(rank) = SERVICES
+            .iter()
+            .position(|(names, _, _)| names.contains(&platform))
+        else {
+            continue;
+        };
+        if offers.iter().any(|(seen, _)| *seen == rank) {
+            continue;
+        }
+        let logo = offer["platformColorThumb"]
+            .as_str()
+            .or(offer["platformIcon"].as_str())
+            .unwrap_or_default();
+        offers.push((
+            rank,
+            serde_json::json!({ "platform": platform, "logo": logo }),
+        ));
+    }
+    offers.sort_by_key(|(rank, _)| *rank);
+    offers.into_iter().map(|(_, offer)| offer).collect()
+}
+
 fn valid_token(token: &str) -> bool {
     (8..=200).contains(&token.len())
         && token
@@ -667,6 +878,7 @@ fn item(value: &Value) -> Option<Item> {
             && poster.len() < 300)
             .then_some(poster),
         poster: None,
+        offers: Vec::new(),
     })
 }
 
@@ -794,6 +1006,7 @@ mod tests {
             progress: 0.,
             poster_path: None,
             poster: None,
+            offers: Vec::new(),
         };
         let merged = interleave(vec![
             vec![card("a1"), card("same"), card("a3")],
@@ -817,6 +1030,28 @@ mod tests {
                 .unwrap()
                 .starts_with("https://image.tmdb.org/")
         );
+    }
+
+    #[test]
+    fn availabilities_become_stephens_services_best_first() {
+        let reply = json!({"MediaContainer": {"Availability": [
+            {"offerType": "subscription", "platform": "paramount-amazon-channel"},
+            {"offerType": "subscription", "platform": "cbs", "platformColorThumb": "https://provider-static.plex.tv/cbs.png"},
+            {"offerType": "free", "platform": "youtube"},
+            {"offerType": "buy", "platform": "netflix"},
+            {"offerType": "subscription", "platform": "appletv", "platformIcon": "https://provider-static.plex.tv/a.png"},
+            {"offerType": "subscription", "platform": "apple-tv"},
+        ]}});
+        let offers = offer_entries(&reply);
+        let platforms: Vec<&str> = offers
+            .iter()
+            .map(|offer| offer["platform"].as_str().unwrap())
+            .collect();
+        // Netflix only to buy: left out. Apple TV once, though Plex lists it twice.
+        assert_eq!(platforms, ["appletv", "cbs", "youtube"]);
+        assert_eq!(offers[0]["logo"], "https://provider-static.plex.tv/a.png");
+        assert!(discover_key("5d9c08742192ba001f311a5d"));
+        assert!(!discover_key("101"));
     }
 
     #[test]

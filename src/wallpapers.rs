@@ -708,7 +708,15 @@ fn worker(
             Ok(mut rows) => {
                 let shown = sender.send(Event::Spotlight(Ok(rows.clone()))).is_ok();
                 plex.fill_posters(&mut rows, &posters);
-                shown && sender.send(Event::Spotlight(Ok(rows))).is_ok()
+                let shown = shown && sender.send(Event::Spotlight(Ok(rows.clone()))).is_ok();
+                // Then which of the user's services each title is on (a badge per card).
+                let spotlight = directory.parent().unwrap_or(directory);
+                let badges = plex.fill_offers(
+                    &mut rows,
+                    &spotlight.join("spotlight-services.json"),
+                    &spotlight.join("spotlight-logos"),
+                );
+                shown && (!badges || sender.send(Event::Spotlight(Ok(rows))).is_ok())
             }
             Err(error) => sender.send(Event::Spotlight(Err(error))).is_ok(),
         },
