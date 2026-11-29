@@ -5390,21 +5390,12 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
         state.activate(),
         vec![Effect::Launch(crate::state::PLEX_APP.into())]
     );
-    // A card in a service's row opens that service's app when it is installed.
+    // Without services of its own, even a card in a service's row is a Plex title.
     state.focus = Target::SpotlightCard(1, 0);
-    let prime_installed = state.inventory.apps.iter().any(|app| app.id == "amazon");
     assert_eq!(
         state.activate(),
-        vec![Effect::Launch(
-            if prime_installed {
-                "amazon"
-            } else {
-                crate::state::PLEX_APP
-            }
-            .into()
-        )]
+        vec![Effect::Launch(crate::state::PLEX_APP.into())]
     );
-    // The network row opens YouTube TV, found by its title; Plex when it isn't installed.
     let mut rows = state.spotlight.rows.clone();
     rows.push(crate::plex::Row {
         title: crate::plex::NETWORK_TITLE.into(),
@@ -5413,18 +5404,9 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
     });
     state.spotlight_loaded(Ok(rows));
     state.focus = Target::SpotlightCard(2, 0);
-    state.inventory.apps.retain(|app| app.title != "YouTube TV");
     assert_eq!(
         state.activate(),
         vec![Effect::Launch(crate::state::PLEX_APP.into())]
-    );
-    let mut youtube_tv = state.inventory.apps[0].clone();
-    youtube_tv.id = "youtube.leanback.ytv.v1".into();
-    youtube_tv.title = "YouTube TV".into();
-    state.inventory.apps.push(youtube_tv);
-    assert_eq!(
-        state.activate(),
-        vec![Effect::Launch("youtube.leanback.ytv.v1".into())]
     );
     // A card's own services come first: the first one installed, best first.
     let offer =
@@ -5453,6 +5435,23 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
     assert_eq!(
         state.activate(),
         vec![Effect::Launch("com.britbox.us".into())]
+    );
+    // A network opens YouTube TV, found by its title.
+    let mut rows = state.spotlight.rows.clone();
+    rows[2].items[0].offers = vec![offer("cbs", None, "YouTube TV")];
+    state.spotlight_loaded(Ok(rows));
+    state.inventory.apps.retain(|app| app.title != "YouTube TV");
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch(crate::state::PLEX_APP.into())]
+    );
+    let mut youtube_tv = state.inventory.apps[0].clone();
+    youtube_tv.id = "youtube.leanback.ytv.v1".into();
+    youtube_tv.title = "YouTube TV".into();
+    state.inventory.apps.push(youtube_tv);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch("youtube.leanback.ytv.v1".into())]
     );
     // With launch params for its title, the app opens straight at it.
     let mut rows = state.spotlight.rows.clone();

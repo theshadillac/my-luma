@@ -3779,9 +3779,8 @@ impl State {
             Target::DrawerTab(tab) => return self.select_drawer_tab(tab == 1),
             // Apps take no links to a title from other apps: a card in a service's row opens
             // that service's app when installed, every other card opens Plex.
-            // A card opens the first of the user's services its title streams on; otherwise
-            // its row's service (the network row opens YouTube TV, found by its title, as it
-            // has no brand); otherwise Plex.
+            // A card opens the first of the user's services its title streams on, otherwise
+            // Plex.
             Target::SpotlightCard(row, column) => {
                 if let Some((offer, app)) = self
                     .spotlight
@@ -3796,25 +3795,9 @@ impl State {
                         None => Effect::Launch(app),
                     }];
                 }
-                let service = self.spotlight.rows.get(row).and_then(|row| row.service);
-                let app = if service == Some(crate::plex::YOUTUBE_TV) {
-                    self.inventory
-                        .apps
-                        .iter()
-                        .find(|app| app.title.trim().eq_ignore_ascii_case("YouTube TV"))
-                        .map(|app| app.id.clone())
-                } else {
-                    service
-                        .and_then(crate::branding::for_key)
-                        .and_then(|brand| {
-                            brand
-                                .ids
-                                .iter()
-                                .find(|id| self.inventory.apps.iter().any(|app| app.id == **id))
-                        })
-                        .map(|id| (*id).to_string())
-                };
-                return vec![Effect::Launch(app.unwrap_or_else(|| PLEX_APP.to_string()))];
+                // Anything else is a Plex title (the user's library, or a Discover title not
+                // on their services): Plex opens it, and its badge says so.
+                return vec![Effect::Launch(PLEX_APP.to_string())];
             }
             Target::MoreApps => self.open_drawer(),
             Target::ClockPosition => {

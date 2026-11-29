@@ -2885,13 +2885,19 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
                     );
                 }
             }
-            // The service it streams on, as Plex's logo in the corner.
-            if let Some((offer, _)) = state.card_offer(item)
-                && let Some(logo) = &offer.logo
+            // Where it opens, in the corner: the service's logo from Plex, or Plex's own for
+            // Plex titles (and services whose logo hasn't arrived).
+            let badge = Rect::new(rect.x + w - 54., rect.y + 10., 44., 44.);
+            out.shadow(badge, 10., 8., 2., 0.35);
+            match state
+                .card_offer(item)
+                .and_then(|(offer, _)| offer.logo.as_ref())
             {
-                let badge = Rect::new(rect.x + w - 54., rect.y + 10., 44., 44.);
-                out.shadow(badge, 10., 8., 2., 0.35);
-                out.image(logo.to_string_lossy().into_owned(), badge, 10., false);
+                Some(logo) => out.image(logo.to_string_lossy().into_owned(), badge, 10., false),
+                None => {
+                    out.shape(badge, 10., c(0x1f1f1f, 1.));
+                    out.icon(assets, "plex-chevron", badge.inset(9.), c(0xebaf00, 1.));
+                }
             }
             if item.progress > 0. {
                 let bar = Rect::new(rect.x + 10., rect.y + h - 16., w - 20., 6.);

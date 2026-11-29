@@ -784,16 +784,29 @@ fn offer_entries(reply: &Value) -> Vec<Value> {
         else {
             continue;
         };
-        if offers.iter().any(|(seen, _)| *seen == rank) {
-            continue;
+        let web = offer["platformInfo"]["web"]["url"]
+            .as_str()
+            .filter(|url| url.len() < 400)
+            .unwrap_or_default();
+        // Plex can list a service twice (Apple TV as "apple-tv" with an Amazon link and as
+        // "appletv" with Apple's own): keep the one whose link opens the title.
+        if let Some(index) = offers.iter().position(|(seen, _)| *seen == rank) {
+            let opens = |entry: &Value| {
+                title_params(
+                    entry["platform"].as_str().unwrap_or_default(),
+                    entry["web"].as_str().unwrap_or_default(),
+                )
+                .is_some()
+            };
+            if !opens(&offers[index].1) && title_params(platform, web).is_some() {
+                offers.remove(index);
+            } else {
+                continue;
+            }
         }
         let logo = offer["platformColorThumb"]
             .as_str()
             .or(offer["platformIcon"].as_str())
-            .unwrap_or_default();
-        let web = offer["platformInfo"]["web"]["url"]
-            .as_str()
-            .filter(|url| url.len() < 400)
             .unwrap_or_default();
         offers.push((
             rank,
@@ -1086,7 +1099,7 @@ mod tests {
             {"offerType": "free", "platform": "youtube"},
             {"offerType": "buy", "platform": "netflix"},
             {"offerType": "subscription", "platform": "appletv", "platformIcon": "https://provider-static.plex.tv/a.png"},
-            {"offerType": "subscription", "platform": "apple-tv"},
+            {"offerType": "subscription", "platform": "apple-tv", "platformInfo": {"web": {"url": "https://tv.apple.com/us/movie/x/umc.cmc.1"}}},
         ]}});
         let offers = offer_entries(&reply);
         let platforms: Vec<&str> = offers
@@ -1094,8 +1107,12 @@ mod tests {
             .map(|offer| offer["platform"].as_str().unwrap())
             .collect();
         // Netflix only to buy: left out. Apple TV once, though Plex lists it twice.
-        assert_eq!(platforms, ["appletv", "cbs", "youtube"]);
-        assert_eq!(offers[0]["logo"], "https://provider-static.plex.tv/a.png");
+        assert_eq!(platforms, ["apple-tv", "cbs", "youtube"]);
+        // Of the two Apple TV entries, the one whose link opens the title.
+        assert_eq!(
+            offers[0]["web"],
+            "https://tv.apple.com/us/movie/x/umc.cmc.1"
+        );
         assert!(discover_key("5d9c08742192ba001f311a5d"));
         assert_eq!(
             title_params("netflix", "https://www.netflix.com/us/title/81661161"),

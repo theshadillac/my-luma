@@ -711,11 +711,13 @@ fn worker(
                 let shown = shown && sender.send(Event::Spotlight(Ok(rows.clone()))).is_ok();
                 // Then which of the user's services each title is on (a badge per card).
                 let spotlight = directory.parent().unwrap_or(directory);
-                // 1.6.0's file had no web links; the new one replaces it.
-                let _ = std::fs::remove_file(spotlight.join("spotlight-services.json"));
+                // Earlier files kept the wrong Apple TV entry (1.6.1) or no web links (1.6.0).
+                for old in ["spotlight-services.json", "spotlight-offers.json"] {
+                    let _ = std::fs::remove_file(spotlight.join(old));
+                }
                 let badges = plex.fill_offers(
                     &mut rows,
-                    &spotlight.join("spotlight-offers.json"),
+                    &spotlight.join("spotlight-offers-2.json"),
                     &spotlight.join("spotlight-logos"),
                 );
                 shown && (!badges || sender.send(Event::Spotlight(Ok(rows))).is_ok())
