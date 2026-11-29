@@ -67,6 +67,8 @@ const SERVICES: [(&[&str], Option<&str>, &str); 7] = [
     (&["nbc", "abc", "cbs", "fox"], None, "YouTube TV"),
     (&["youtube"], Some("youtube"), "YouTube"),
 ];
+/// How recently something must have been watched to be in Continue watching.
+const RECENT_WATCHING: u64 = 28 * 24 * 60 * 60;
 /// How long a title's services are trusted before asking Plex again.
 const OFFERS_STALE: u64 = 24 * 60 * 60;
 /// Titles whose services are asked for at once.
@@ -248,7 +250,8 @@ impl Client {
         let mut local_error = None;
         if let Some(server) = &server {
             match self.get_json(server, &token, "/library/onDeck") {
-                Ok(deck) => {
+                Ok(mut deck) => {
+                    keep_recent(&mut deck, unix_now());
                     let continuing: Vec<Item> = items(&deck)
                         .into_iter()
                         .filter(|item| item.progress > 0.)
@@ -714,10 +717,28 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
             .find(|(listed, _)| *listed == platform)
             .and_then(|(_, hub)| listed(hub))
     };
-    let mut rows: Vec<Hub> = DISCOVER_HUBS[..3]
+    // Lists Lume doesn't know by name (seasonal ones like "Santa's Nice List") come right
+    // after the first; trailers are left out (they play nowhere useful).
+    let known = |id: &str| {
+        id.starts_with("home.trend-")
+            || DISCOVER_HUBS.contains(&id)
+            || DISCOVER_LATE.contains(&id)
+            || id.contains("trailer")
+    };
+    let others: Vec<Hub> = hubs
+        .iter()
+        .filter(|hub| {
+            hub["hubIdentifier"].as_str().is_some_and(|id| !known(id))
+                && hub["type"].as_str() != Some("clip")
+        })
+        .filter_map(listed)
+        .collect();
+    let mut rows: Vec<Hub> = DISCOVER_HUBS[..1]
         .iter()
         .filter_map(|id| by_id(id))
         .collect();
+    rows.extend(others);
+    rows.extend(DISCOVER_HUBS[1..3].iter().filter_map(|id| by_id(id)));
     for (platform, title) in WANTED_SERVICES {
         rows.push(listed_for(platform).unwrap_or_else(|| Hub {
             keys: vec![trend_key(platform)],
@@ -750,6 +771,14 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows.extend(DISCOVER_HUBS[3..].iter().filter_map(|id| by_id(id)));
     rows.extend(DISCOVER_LATE.iter().filter_map(|id| by_id(id)));
     rows
+}
+
+/// Continue watching keeps only what was watched in the last four weeks.
+fn keep_recent(deck: &mut Value, now: u64) {
+    let since = now.saturating_sub(RECENT_WATCHING) as i64;
+    if let Some(list) = deck["MediaContainer"]["Metadata"].as_array_mut() {
+        list.retain(|item| item["lastViewedAt"].as_i64().unwrap_or(0) >= since);
+    }
 }
 
 /// Discover's ids are 24 hex digits; the home server's are numbers.
@@ -1038,6 +1067,7 @@ mod tests {
             titles,
             [
                 "Trending on Your Services",
+                "Santa’s Nice List",
                 "Recommended on Your Services",
                 "Trending on Netflix",
                 "Trending on Apple TV",
@@ -1047,17 +1077,17 @@ mod tests {
                 "Most Watchlisted This Week"
             ]
         );
-        assert_eq!(hubs[2].keys, ["/hubs/sections/home/trend-netflix"]);
-        assert_eq!(hubs[2].service, Some("netflix"));
-        assert_eq!(hubs[3].service, Some("apple-tv"));
-        assert_eq!(hubs[4].service, Some("prime-video"));
-        assert_eq!(hubs[5].service, Some(YOUTUBE_TV));
-        assert_eq!(hubs[5].keys.len(), 4);
+        assert_eq!(hubs[3].keys, ["/hubs/sections/home/trend-netflix"]);
+        assert_eq!(hubs[3].service, Some("netflix"));
+        assert_eq!(hubs[4].service, Some("apple-tv"));
+        assert_eq!(hubs[5].service, Some("prime-video"));
+        assert_eq!(hubs[6].service, Some(YOUTUBE_TV));
+        assert_eq!(hubs[6].keys.len(), 4);
         assert_eq!(
-            hubs[5].keys[0], "/hubs/sections/home/trend-nbc-x",
+            hubs[6].keys[0], "/hubs/sections/home/trend-nbc-x",
             "a listed network keeps its own list"
         );
-        assert_eq!(hubs[5].keys[1], "/hubs/sections/home/trend-abc");
+        assert_eq!(hubs[6].keys[1], "/hubs/sections/home/trend-abc");
         let card = |key: &str| Item {
             key: key.into(),
             title: key.into(),
@@ -1161,6 +1191,23 @@ mod tests {
             None
         );
         assert!(!discover_key("101"));
+    }
+
+    #[test]
+    fn continue_watching_keeps_the_last_four_weeks() {
+        let now = 1_800_000_000;
+        let day = 24 * 60 * 60;
+        let mut deck = json!({"MediaContainer": {"Metadata": [
+            {"ratingKey": "1", "lastViewedAt": now - 2 * day},
+            {"ratingKey": "2", "lastViewedAt": now - 40 * day},
+            {"ratingKey": "3"},
+        ]}});
+        keep_recent(&mut deck, now as u64);
+        assert_eq!(
+            deck["MediaContainer"]["Metadata"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(deck["MediaContainer"]["Metadata"][0]["ratingKey"], "1");
     }
 
     #[test]
