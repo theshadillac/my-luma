@@ -46,6 +46,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             GLASS_CLOCK_ROW,
             LANDING_ROW,
             TILE_LIFT_ROW,
+            DIM_OTHERS_ROW,
             MORE_APPS_ROW,
         ],
         DRAWER_SECTION => {
@@ -118,6 +119,8 @@ pub const POWER_ON_ROW: usize = 31;
 pub const SPOTLIGHT_ROW: usize = 32;
 /// Which tab the drawer opens on, with Spotlight on.
 pub const SPOTLIGHT_FIRST_ROW: usize = 33;
+/// Home: the other tiles turn translucent around the selected one.
+pub const DIM_OTHERS_ROW: usize = 34;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 
@@ -518,6 +521,9 @@ pub struct State {
     pub ui_sound_outputs: Vec<String>,
     /// The focus the tile lift last saw, the one before it, and when it changed.
     lift_focus: (Target, Option<Target>, Instant),
+    /// Where the rising and the settling tile started from, so a move made mid-animation
+    /// carries on from where each tile was instead of jumping.
+    lift_levels: (f32, f32),
     pub background_fade: f32,
     pub wallpapers: Vec<crate::wallpapers::Wallpaper>,
     /// The wallpaper collection showing now (see `refresh_collection`).
@@ -566,6 +572,7 @@ impl State {
             ui_sounds_unavailable: false,
             ui_sounds_detail: None,
             ui_sound_outputs: Vec::new(),
+            lift_levels: (0., 1.),
             lift_focus: (
                 Target::Nav(0),
                 None,
@@ -743,6 +750,9 @@ impl State {
 
     pub fn tick(&mut self) {
         if self.focus != self.lift_focus.0 {
+            let rising = self.tile_lift(&self.focus.clone());
+            let settling = self.tile_lift(&self.lift_focus.0.clone());
+            self.lift_levels = (rising, settling);
             let previous = std::mem::replace(&mut self.lift_focus.0, self.focus.clone());
             // Only app tiles lift; other focus moves leave nothing to animate.
             let tiles = matches!(previous, Target::App(_)) || matches!(self.focus, Target::App(_));
@@ -786,6 +796,7 @@ impl State {
                 // Home is back: the selected tile lifts in as the last beat.
                 self.waking = None;
                 self.lift_focus = (self.focus.clone(), None, Instant::now());
+                self.lift_levels = (0., 1.);
             }
         }
         let target = self.landing_target();
@@ -896,6 +907,7 @@ impl State {
     pub fn finish_wake(&mut self) {
         if self.waking.take().is_some() {
             self.lift_focus = (self.focus.clone(), None, Instant::now());
+            self.lift_levels = (0., 1.);
             self.dirty = true;
         }
     }
@@ -1033,14 +1045,13 @@ impl State {
         } else {
             ease((self.lift_focus.2.elapsed().as_secs_f32() / TILE_LIFT_TIME).clamp(0., 1.))
         };
-        if *target == self.focus {
-            if self.lift_focus.0 == *target {
-                progress
-            } else {
-                0.
-            }
+        // Follows the focus the animation has seen: until the next tick picks up a new
+        // focus, the tile being left stays where it was rather than dropping for a frame.
+        let (rising_from, settling_from) = self.lift_levels;
+        if self.lift_focus.0 == *target {
+            rising_from + (1. - rising_from) * progress
         } else if self.lift_focus.1.as_ref() == Some(target) {
-            1. - progress
+            settling_from * (1. - progress)
         } else {
             0.
         }
@@ -4110,6 +4121,7 @@ impl State {
                     }
                     GLASS_CLOCK_ROW => self.preferences.glass_clock = !self.preferences.glass_clock,
                     TILE_LIFT_ROW => self.preferences.tile_lift = !self.preferences.tile_lift,
+                    DIM_OTHERS_ROW => self.preferences.dim_others = !self.preferences.dim_others,
                     MORE_APPS_ROW => {
                         self.preferences.more_apps_hint = self.preferences.more_apps_hint.next()
                     }

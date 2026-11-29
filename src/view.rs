@@ -5,13 +5,13 @@ use crate::{
     renderer::{Color, Draw, TextStyle, WHITE},
     state::{
         AMBIENT_ROW, APP_SORTING_ROW, APPS_COLUMNS, AmbientSpot, BACK_RECENTS_ROW, Control,
-        DAY_NIGHT_ROW, DRAWER_TOOLBAR_ROW, GLASS_CLOCK_ROW, HOLIDAY_REMINDERS_ROW, HOLIDAYS_ROW,
-        HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT, HOME_STRIP_RIGHT, HOME_TILE_PITCH,
-        HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW, MORE_APPS_ROW, Overlay, PIXEL_SHIFT_ROW,
-        POWER_ON_ROW, Page, QUICK_PANEL_ROW, Rect, SPOTLIGHT_FIRST_ROW, SPOTLIGHT_ROW,
-        SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target, TextField, UI_SOUND_LEVEL_ROW,
-        UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW, WEATHER_EFFECTS_ROW,
-        WIDGETS_SECTION,
+        DAY_NIGHT_ROW, DIM_OTHERS_ROW, DRAWER_TOOLBAR_ROW, GLASS_CLOCK_ROW, HOLIDAY_REMINDERS_ROW,
+        HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT, HOME_STRIP_RIGHT,
+        HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW, MORE_APPS_ROW, Overlay,
+        PIXEL_SHIFT_ROW, POWER_ON_ROW, Page, QUICK_PANEL_ROW, Rect, SPOTLIGHT_FIRST_ROW,
+        SPOTLIGHT_ROW, SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target, TextField,
+        UI_SOUND_LEVEL_ROW, UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW,
+        WEATHER_EFFECTS_ROW, WIDGETS_SECTION,
     },
     weather::{self, Unit},
 };
@@ -1347,7 +1347,13 @@ fn tile(
             true,
         );
     }
-    if state.moving.is_some() && state.moving.as_ref() != Some(&app.id) {
+    // Moving a tile, or on Home with "Dim other apps": the rest turn translucent around the
+    // selected tile, while an app tile is selected.
+    let dim_home = state.page == Page::Home
+        && state.preferences.dim_others
+        && !focused
+        && matches!(state.focus, Target::App(_));
+    if (state.moving.is_some() && state.moving.as_ref() != Some(&app.id)) || dim_home {
         out.fade(start, 0.48, 1.);
     }
 }
@@ -4051,6 +4057,17 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     "tileLift",
                     "eye",
                     Some(if state.preferences.tile_lift {
+                        language.t("stateOn")
+                    } else {
+                        language.t("stateOff")
+                    }),
+                    false,
+                ),
+                (
+                    DIM_OTHERS_ROW,
+                    "dimOthers",
+                    "eye",
+                    Some(if state.preferences.dim_others {
                         language.t("stateOn")
                     } else {
                         language.t("stateOff")

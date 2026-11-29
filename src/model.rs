@@ -689,6 +689,8 @@ pub struct Preferences {
     pub spotlight: bool,
     /// With Spotlight on, the drawer opens on Spotlight instead of the apps (fork option).
     pub spotlight_first: bool,
+    /// On Home, the other app tiles turn translucent around the selected one (fork option).
+    pub dim_others: bool,
     /// Short synthesized navigation, select and Back sounds (off by default).
     pub ui_sounds: bool,
     /// UI sound volume (fork option).
@@ -771,6 +773,7 @@ impl Default for Preferences {
             drawer_toolbar: true,
             spotlight: false,
             spotlight_first: false,
+            dim_others: false,
             ui_sounds: false,
             ui_sound_level: UiSoundLevel::default(),
             ui_sound_output: None,

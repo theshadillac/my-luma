@@ -4538,6 +4538,23 @@
     "cs": "{minutes} min",
     "ca": "{minutes} min"
   },
+  "dimOthers": {
+    "en": "Dim other apps",
+    "de": "Andere Apps abblenden",
+    "es": "Atenuar las demás apps",
+    "zh": "淡化其他应用",
+    "zh-tw": "淡化其他應用程式",
+    "pt": "Escurecer as outras apps",
+    "it": "Attenua le altre app",
+    "ru": "Приглушать другие приложения",
+    "pl": "Przyciemniaj inne aplikacje",
+    "fr": "Estomper les autres apps",
+    "vi": "Làm mờ các ứng dụng khác",
+    "nl": "Andere apps dimmen",
+    "sv": "Tona ned andra appar",
+    "cs": "Ztlumit ostatní aplikace",
+    "ca": "Atenua les altres apps"
+  },
   "tileLift": {
     "en": "Lift selected tile",
     "de": "Ausgewählte Kachel anheben",

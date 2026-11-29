@@ -4396,6 +4396,84 @@ fn ambient_fades_and_glides_redraw_every_changed_frame() {
 }
 
 #[test]
+fn a_tile_being_left_settles_smoothly_without_bouncing() {
+    let mut state = ready();
+    state.preferences.reduced_motion = false;
+    let first = state.first_content();
+    let second = Target::App(state.apps()[1].id.clone());
+    let third = Target::App(state.apps()[2].id.clone());
+    state.focus = first.clone();
+    state.tick();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(state.tile_lift(&first), 1.);
+    // Focus moves; before the next tick the old tile hasn't dropped.
+    state.focus = second.clone();
+    assert_eq!(state.tile_lift(&first), 1.);
+    state.tick();
+    let start = state.tile_lift(&first);
+    assert!(start > 0.95, "it settles from where it was, not from 0");
+    // Moving on again mid-rise: the half-risen tile settles from its own height, not from
+    // the top.
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let partway = state.tile_lift(&second);
+    assert!(partway > 0. && partway < 1.);
+    state.focus = third.clone();
+    state.tick();
+    assert!(state.tile_lift(&second) <= partway + 0.05);
+    // And going back to a tile that is still settling rises from where it is.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let settling = state.tile_lift(&second);
+    state.focus = second.clone();
+    state.tick();
+    assert!(state.tile_lift(&second) >= settling - 0.05);
+}
+
+#[test]
+fn dim_other_apps_turns_the_rest_of_home_translucent_around_the_selected_tile() {
+    use crate::state::DIM_OTHERS_ROW;
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    let first = state.first_content();
+    let second = Target::App(state.apps()[1].id.clone());
+    state.focus = first.clone();
+    state.tick();
+    let shadow_alpha = |state: &State, target: &Target| {
+        let hit = controls(state)
+            .into_iter()
+            .find(|control| control.target == *target)
+            .unwrap()
+            .rect;
+        scene(state)
+            .draw
+            .iter()
+            .find_map(|draw| match draw {
+                crate::renderer::Draw::Shadow(rect, _, _, color)
+                    if (rect.x - hit.x).abs() < 20. && (rect.y - hit.y).abs() < 20. =>
+                {
+                    Some(color[3])
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let solid = shadow_alpha(&state, &second);
+    // Home → Dim other apps.
+    state.open(2);
+    state.focus = Target::Setting(DIM_OTHERS_ROW);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.dim_others);
+    state.open(0);
+    state.focus = first.clone();
+    state.tick();
+    // The neighbour fades; the selected tile doesn't.
+    assert!((shadow_alpha(&state, &second) - solid * 0.48).abs() < 0.001);
+    assert!(shadow_alpha(&state, &first) > solid);
+    // Off the app row (here, the settings button), nothing is dimmed.
+    state.focus = Target::Nav(2);
+    assert_eq!(shadow_alpha(&state, &second), solid);
+}
+
+#[test]
 fn selected_tile_lifts_with_a_two_tone_ring_and_the_setting_turns_the_lift_off() {
     use crate::state::TILE_LIFT_ROW;
     let mut state = ready();
