@@ -9,9 +9,9 @@ use crate::{
         HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT, HOME_STRIP_RIGHT,
         HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW, MORE_APPS_ROW, Overlay,
         PIXEL_SHIFT_ROW, POWER_ON_ROW, Page, QUICK_PANEL_ROW, Rect, SPOTLIGHT_FIRST_ROW,
-        SPOTLIGHT_ROW, SPOTLIGHT_ROWS_ROW, SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target,
-        TextField, UI_SOUND_LEVEL_ROW, UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW,
-        WEATHER_EFFECTS_ROW, WIDGETS_SECTION,
+        SPOTLIGHT_LAYOUT_ROW, SPOTLIGHT_ROW, SPOTLIGHT_ROWS_ROW, SYSTEM_SECTION, State, Subpage,
+        TILE_LIFT_ROW, Target, TextField, UI_SOUND_LEVEL_ROW, UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW,
+        WALLPAPER_TINT_ROW, WEATHER_EFFECTS_ROW, WIDGETS_SECTION,
     },
     weather::{self, Unit},
 };
@@ -2815,6 +2815,103 @@ const SPOTLIGHT_TOP: f32 = 164.8;
 /// Cards whose position stays put before a row scrolls sideways.
 const SPOTLIGHT_STEADY: usize = 6;
 
+/// Where the showcase's rows start: the chosen row's title.
+const SHOWCASE_ROWS_TOP: f32 = 600.;
+
+/// The showcase's top: the chosen title's background art, name, facts, tagline and
+/// description, over the wallpaper until the art arrives.
+fn showcase_hero(out: &mut Scene, state: &State, assets: &Assets) {
+    let (row, column) = state.showcase_card();
+    let Some(item) = state
+        .spotlight
+        .rows
+        .get(row)
+        .and_then(|cards| cards.items.get(column))
+    else {
+        return;
+    };
+    if let Some(art) = &item.art {
+        out.image(
+            art.to_string_lossy().into_owned(),
+            Rect::new(0., 0., 1920., 1080.),
+            0.,
+            false,
+        );
+        // Dimmed for the words, and dark below for the rows (gentler on the OLED too).
+        out.shape(Rect::new(0., 0., 1920., 1080.), 0., c(0x000000, 0.35));
+        out.draw.push(Draw::RoundedGradient(
+            Rect::new(0., 320., 1920., 330.),
+            0.,
+            c(0x000000, 0.),
+            c(0x000000, 0.88),
+        ));
+        out.shape(Rect::new(0., 650., 1920., 430.), 0., c(0x000000, 0.88));
+    }
+    // Words with a soft shadow, so they read over bright art.
+    let words = |out: &mut Scene, value: &str, rect: Rect, style: TextStyle, alpha: f32| {
+        out.text(
+            value,
+            Rect::new(rect.x + 2., rect.y + 2., rect.w, rect.h),
+            style,
+            c(0x000000, 0.55),
+            false,
+        );
+        out.text(value, rect, style, c(0xffffff, alpha), false);
+    };
+    let title = text(54., 600, -0.02);
+    words(
+        out,
+        &ellipsize(assets, &item.title, title, 1200.),
+        Rect::new(84., 180., 1200., 70.),
+        title,
+        1.,
+    );
+    let mut facts = item.facts.clone();
+    if item.progress > 0. && !item.subtitle.is_empty() {
+        facts = if facts.is_empty() {
+            item.subtitle.clone()
+        } else {
+            format!("{} · {facts}", item.subtitle)
+        };
+    }
+    let mut y = 262.;
+    if !facts.is_empty() {
+        let style = text(22., 550, 0.);
+        words(
+            out,
+            &ellipsize(assets, &facts, style, 1100.),
+            Rect::new(84., y, 1100., 32.),
+            style,
+            0.85,
+        );
+        y += 44.;
+    }
+    if !item.tagline.is_empty() {
+        let style = text(22., 500, 0.);
+        words(
+            out,
+            &ellipsize(assets, &item.tagline, style, 1100.),
+            Rect::new(84., y, 1100., 32.),
+            style,
+            0.8,
+        );
+        y += 44.;
+    }
+    if !item.summary.is_empty() {
+        let style = text(21., 450, 0.).leading(1.45);
+        // About three lines' worth, cut at a word.
+        let mut summary = item.summary.replace('\n', " ");
+        if summary.chars().count() > 260 {
+            summary = summary.chars().take(260).collect();
+            if let Some(space) = summary.rfind(' ') {
+                summary.truncate(space);
+            }
+            summary.push('…');
+        }
+        words(out, &summary, Rect::new(84., y, 1000., 100.), style, 0.82);
+    }
+}
+
 /// Spotlight: rows of Plex posters (Continue watching, Up next, Recently added).
 fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
     let message = |out: &mut Scene, title: &str, detail: &str| {
@@ -2856,14 +2953,33 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
     }
     let (w, h) = SPOTLIGHT_CARD;
     let s = state.scroll;
-    // Rows scroll under the clock and tabs without showing through them.
-    out.draw
-        .push(Draw::Clip(Some(Rect::new(0., 132., 1920., 948.))));
+    // Showcase: the chosen title fills the top; its row sits under it, the rest below.
+    let showcase = state.preferences.spotlight_showcase;
+    let (chosen_row, _) = state.showcase_card();
+    if showcase {
+        showcase_hero(out, state, assets);
+    }
+    // Rows scroll under the clock and tabs (or the showcase) without showing through them.
+    let clip_top = if showcase {
+        SHOWCASE_ROWS_TOP - 40.
+    } else {
+        132.
+    };
+    out.draw.push(Draw::Clip(Some(Rect::new(
+        0.,
+        clip_top,
+        1920.,
+        1080. - clip_top,
+    ))));
     for (row_index, row) in spot.rows.iter().enumerate() {
-        let top = SPOTLIGHT_TOP + row_index as f32 * SPOTLIGHT_ROW_PITCH - s;
+        let top = if showcase {
+            SHOWCASE_ROWS_TOP + (row_index as f32 - chosen_row as f32) * SPOTLIGHT_ROW_PITCH
+        } else {
+            SPOTLIGHT_TOP + row_index as f32 * SPOTLIGHT_ROW_PITCH - s
+        };
         let column = spot.columns.get(row_index).copied().unwrap_or(0);
         let first = column.saturating_sub(SPOTLIGHT_STEADY);
-        if top > 1080. || top + SPOTLIGHT_ROW_PITCH < 0. {
+        if top > 1080. || top + SPOTLIGHT_ROW_PITCH < clip_top {
             // Off screen: not drawn, but its cards stay focusable, so Up and Down reach them
             // and scrolling brings them into view.
             for index in first..row.items.len() {
@@ -4159,6 +4275,17 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     false,
                 ),
                 (SPOTLIGHT_ROWS_ROW, "spotlightRows", "eye", None, true),
+                (
+                    SPOTLIGHT_LAYOUT_ROW,
+                    "spotlightLayout",
+                    "grid",
+                    Some(language.t(if state.preferences.spotlight_showcase {
+                        "layoutShowcase"
+                    } else {
+                        "layoutRows"
+                    })),
+                    false,
+                ),
                 (
                     SPOTLIGHT_FIRST_ROW,
                     "spotlightFirst",

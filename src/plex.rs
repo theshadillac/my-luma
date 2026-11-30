@@ -14,7 +14,7 @@ use std::{
 pub const ROW_LIMIT: usize = 20;
 const POSTER_LIMIT: u64 = 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Item {
     /// Plex's id for the item (ratingKey); also names its cached poster.
     pub key: String,
@@ -30,6 +30,16 @@ pub struct Item {
     pub poster: Option<PathBuf>,
     /// Where it streams among Stephen's services, best first (Discover titles only).
     pub offers: Vec<Offer>,
+    /// For the showcase layout: "2024 · TV-14 · 21 min · ★ 8.2".
+    pub facts: String,
+    pub tagline: String,
+    /// The description; Discover lists leave it out, so it is fetched when the card is chosen.
+    pub summary: String,
+    /// Where the background art comes from: a path on the server or a web address.
+    #[serde(skip)]
+    pub(crate) art_path: Option<String>,
+    /// The background art saved on the TV, once fetched.
+    pub art: Option<PathBuf>,
 }
 
 /// One of Stephen's services a title streams on (subscription or free).
@@ -477,6 +487,81 @@ impl Client {
         Ok(bytes)
     }
 
+    /// The showcase's details for one card: its description (Discover lists leave it out) and
+    /// its background art, saved in `art_dir` (the newest 60 kept).
+    pub fn details(
+        &mut self,
+        key: &str,
+        art_path: Option<&str>,
+        need_summary: bool,
+        art_dir: &Path,
+    ) -> (Option<String>, Option<PathBuf>) {
+        let token = self.token();
+        let summary = (need_summary && discover_key(key))
+            .then_some(token.as_deref())
+            .flatten()
+            .and_then(|token| {
+                self.get_json(&discover_base(), token, &format!("/library/metadata/{key}"))
+                    .ok()
+            })
+            .and_then(|reply| {
+                reply["MediaContainer"]["Metadata"][0]["summary"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .filter(|summary| !summary.is_empty());
+        let _ = std::fs::create_dir_all(art_dir);
+        let file = art_dir.join(format!("{key}.jpg"));
+        if !file.exists()
+            && let Some(path) = art_path
+        {
+            let server = self.server.clone();
+            if let Ok(bytes) = self.backdrop(server.as_deref(), token.as_deref(), path) {
+                let _ = std::fs::write(&file, bytes);
+                prune_newest(art_dir, 60);
+            }
+        }
+        (summary, file.exists().then_some(file))
+    }
+
+    /// Background art about 1280 wide: TMDB's at w1280 (no token sent), others resized by the
+    /// user's own server.
+    fn backdrop(
+        &self,
+        server: Option<&str>,
+        token: Option<&str>,
+        path: &str,
+    ) -> Result<Vec<u8>, String> {
+        let request = if let Some(name) = path.strip_prefix("https://image.tmdb.org/t/p/original/")
+        {
+            self.agent
+                .get(&format!("https://image.tmdb.org/t/p/w1280/{name}"))
+        } else {
+            let (Some(server), Some(token)) = (server, token) else {
+                return Err("No server to resize the art".into());
+            };
+            self.agent
+                .get(&format!("{server}/photo/:/transcode"))
+                .query("width", "1280")
+                .query("height", "720")
+                .query("minSize", "1")
+                .query("upscale", "1")
+                .query("url", path)
+                .header("X-Plex-Token", token)
+                .header("X-Plex-Product", "Lume")
+                .header("X-Plex-Client-Identifier", "lume-tv")
+        };
+        let mut response = request.call().map_err(|_| "Art couldn't be loaded")?;
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(4 * POSTER_LIMIT)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Art couldn't be loaded")?;
+        Ok(bytes)
+    }
+
     /// Plex's discovery rows for the services chosen in the user's Plex account, and every
     /// row offered (id, title), shown or not.
     fn discover_rows(
@@ -839,6 +924,21 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows
 }
 
+/// Keeps the `keep` most recently changed files in `directory`, removing the rest.
+fn prune_newest(directory: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, path) in files.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Continue watching keeps only what was watched in the last four weeks.
 fn keep_recent(deck: &mut Value, now: u64) {
     let since = now.saturating_sub(RECENT_WATCHING) as i64;
@@ -1022,6 +1122,32 @@ fn item(value: &Value) -> Option<Item> {
     if title.is_empty() {
         return None;
     }
+    let art = match value["type"].as_str() {
+        Some("episode") => text("grandparentArt"),
+        Some("season") => text("parentArt"),
+        _ => String::new(),
+    };
+    let art = if art.is_empty() { text("art") } else { art };
+    let mut facts = Vec::new();
+    if let Some(year) = number("year").or(number("parentYear")) {
+        facts.push(year.to_string());
+    }
+    let rating = text("contentRating");
+    if !rating.is_empty() {
+        facts.push(rating);
+    }
+    if let Some(minutes) = number("duration").map(|ms| (ms + 30_000) / 60_000)
+        && minutes > 0
+    {
+        facts.push(if minutes >= 60 {
+            format!("{} h {} min", minutes / 60, minutes % 60)
+        } else {
+            format!("{minutes} min")
+        });
+    }
+    if let Some(score) = value["audienceRating"].as_f64().filter(|score| *score > 0.) {
+        facts.push(format!("★ {score:.1}"));
+    }
     let progress = match (number("viewOffset"), number("duration")) {
         (Some(offset), Some(duration)) if duration > 0 => {
             (offset as f32 / duration as f32).clamp(0., 1.)
@@ -1038,6 +1164,12 @@ fn item(value: &Value) -> Option<Item> {
             .then_some(poster),
         poster: None,
         offers: Vec::new(),
+        facts: facts.join(" · "),
+        tagline: text("tagline"),
+        summary: text("summary"),
+        art_path: ((art.starts_with('/') || art.starts_with("https://")) && art.len() < 300)
+            .then_some(art),
+        art: None,
     })
 }
 
@@ -1174,6 +1306,7 @@ mod tests {
             poster_path: None,
             poster: None,
             offers: Vec::new(),
+            ..Default::default()
         };
         let merged = interleave(vec![
             vec![card("a1"), card("same"), card("a3")],

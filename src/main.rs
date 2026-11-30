@@ -1188,6 +1188,9 @@ fn run() -> Result<(), String> {
                 wallpapers::Event::SpotlightRows(available) => {
                     state.spotlight.available = available
                 }
+                wallpapers::Event::SpotlightDetails(key, summary, art) => {
+                    state.spotlight_details(&key, summary, art)
+                }
                 wallpapers::Event::SuggestionAdded(id, result) => {
                     state.suggestion_added(&id, result)
                 }
@@ -1250,6 +1253,9 @@ fn run() -> Result<(), String> {
         let unix = state::unix_now();
         if state.take_spotlight_load() {
             wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone());
+        }
+        for (key, art_path, need_summary) in state.take_spotlight_details() {
+            wallpaper_service.spotlight_details(key, art_path, need_summary);
         }
         let plex_ready = wallpaper_service.plex_ready();
         if state.plex_ready != plex_ready {

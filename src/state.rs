@@ -54,6 +54,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             if preferences.spotlight {
                 rows.push(SPOTLIGHT_FIRST_ROW);
                 rows.push(SPOTLIGHT_ROWS_ROW);
+                rows.push(SPOTLIGHT_LAYOUT_ROW);
             }
             rows
         }
@@ -124,6 +125,8 @@ pub const SPOTLIGHT_FIRST_ROW: usize = 33;
 pub const DIM_OTHERS_ROW: usize = 34;
 /// App drawer: Spotlight's row chooser.
 pub const SPOTLIGHT_ROWS_ROW: usize = 35;
+/// App drawer: Spotlight's layout, rows or showcase.
+pub const SPOTLIGHT_LAYOUT_ROW: usize = 36;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
@@ -1217,6 +1220,69 @@ impl State {
     }
 
     /// Spotlight is showing with no fresh rows and none on the way: start loading (once).
+    /// The showcase's details still to fetch: the chosen card, its neighbours and the card
+    /// below it. Each card is asked for once.
+    pub fn take_spotlight_details(&mut self) -> Vec<(String, Option<String>, bool)> {
+        if !self.preferences.spotlight_showcase || !self.spotlight_open {
+            return Vec::new();
+        }
+        let (row, column) = self.showcase_card();
+        let below = self.spotlight.columns.get(row + 1).copied().unwrap_or(0);
+        let mut cards = vec![(row, column), (row, column + 1), (row + 1, below)];
+        if column > 0 {
+            cards.push((row, column - 1));
+        }
+        let mut wanted = Vec::new();
+        for (row, column) in cards {
+            if let Some(item) = self
+                .spotlight
+                .rows
+                .get(row)
+                .and_then(|cards| cards.items.get(column))
+                && self.spotlight.details_asked.insert(item.key.clone())
+            {
+                wanted.push((
+                    item.key.clone(),
+                    item.art_path.clone(),
+                    item.summary.is_empty(),
+                ));
+            }
+        }
+        wanted
+    }
+
+    /// The card the showcase describes: the focused one, or the first row's last-chosen card.
+    pub fn showcase_card(&self) -> (usize, usize) {
+        match self.focus {
+            Target::SpotlightCard(row, column) => (row, column),
+            _ => (0, self.spotlight.columns.first().copied().unwrap_or(0)),
+        }
+    }
+
+    /// A card's details arrived: every copy of it (a title can be in several rows) gets them.
+    pub fn spotlight_details(
+        &mut self,
+        key: &str,
+        summary: Option<String>,
+        art: Option<std::path::PathBuf>,
+    ) {
+        for item in self
+            .spotlight
+            .rows
+            .iter_mut()
+            .flat_map(|row| row.items.iter_mut())
+            .filter(|item| item.key == key)
+        {
+            if let Some(summary) = &summary {
+                item.summary = summary.clone();
+            }
+            if art.is_some() {
+                item.art = art.clone();
+            }
+        }
+        self.dirty = true;
+    }
+
     pub fn take_spotlight_load(&mut self) -> bool {
         let stale = self
             .spotlight
@@ -1846,6 +1912,24 @@ impl State {
         self.spotlight.loaded = Some(Instant::now());
         match result {
             Ok(mut rows) => {
+                // Details already fetched for the showcase carry over to the new rows.
+                let known: std::collections::HashMap<String, (String, Option<std::path::PathBuf>)> =
+                    self.spotlight
+                        .rows
+                        .iter()
+                        .flat_map(|row| &row.items)
+                        .map(|item| (item.key.clone(), (item.summary.clone(), item.art.clone())))
+                        .collect();
+                for item in rows.iter_mut().flat_map(|row| row.items.iter_mut()) {
+                    if let Some((summary, art)) = known.get(&item.key) {
+                        if item.summary.is_empty() {
+                            item.summary = summary.clone();
+                        }
+                        if item.art.is_none() {
+                            item.art = art.clone();
+                        }
+                    }
+                }
                 let order: Vec<String> = self
                     .spotlight_arrangement()
                     .into_iter()
@@ -4338,6 +4422,9 @@ impl State {
                         self.open_spotlight_rows();
                         return vec![];
                     }
+                    SPOTLIGHT_LAYOUT_ROW => {
+                        self.preferences.spotlight_showcase = !self.preferences.spotlight_showcase;
+                    }
                     SPOTLIGHT_ROW => {
                         self.preferences.spotlight = !self.preferences.spotlight;
                         if !self.preferences.spotlight {
@@ -4986,6 +5073,8 @@ pub struct Spotlight {
     pub available: Vec<(String, String)>,
     /// In the row chooser, the row being moved, by its place in the list.
     pub moving: Option<usize>,
+    /// Cards whose showcase details were asked for, by key.
+    pub details_asked: std::collections::HashSet<String>,
 }
 
 /// `available` (id, title) in Lume's order, rearranged by `saved` (ids in the user's order).

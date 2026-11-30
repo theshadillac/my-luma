@@ -5434,6 +5434,7 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
         poster_path: None,
         poster: None,
         offers: Vec::new(),
+        ..Default::default()
     };
     state.spotlight_loaded(Ok(vec![
         crate::plex::Row {
@@ -5634,6 +5635,7 @@ fn the_row_chooser_turns_rows_off_and_moves_them() {
             poster_path: None,
             poster: None,
             offers: Vec::new(),
+            ..Default::default()
         }],
     };
     state.spotlight.available = ["one", "two", "three"]
@@ -5688,6 +5690,77 @@ fn the_row_chooser_turns_rows_off_and_moves_them() {
 }
 
 #[test]
+fn the_showcase_fetches_the_chosen_cards_details_once_and_shows_them() {
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.preferences.spotlight_showcase = true;
+    state.spotlight_open = true;
+    let item = |key: &str| crate::plex::Item {
+        key: key.into(),
+        title: format!("Title {key}"),
+        subtitle: String::new(),
+        progress: 0.,
+        poster_path: None,
+        poster: None,
+        offers: Vec::new(),
+        facts: "2024 · TV-14".into(),
+        tagline: "A tagline".into(),
+        summary: String::new(),
+        art_path: Some(format!("/art/{key}")),
+        art: None,
+    };
+    let rows = vec![
+        crate::plex::Row {
+            id: "a".into(),
+            title: "A".into(),
+            service: None,
+            items: vec![item("1"), item("2"), item("3")],
+        },
+        crate::plex::Row {
+            id: "b".into(),
+            title: "B".into(),
+            service: None,
+            items: vec![item("4"), item("1")],
+        },
+    ];
+    state.spotlight_loaded(Ok(rows.clone()));
+    state.focus = Target::SpotlightCard(0, 1);
+    let asked: Vec<String> = state
+        .take_spotlight_details()
+        .into_iter()
+        .map(|(key, art, need_summary)| {
+            assert_eq!(art, Some(format!("/art/{key}")));
+            assert!(need_summary);
+            key
+        })
+        .collect();
+    // The chosen card, its neighbours and the card below it; each only once.
+    assert_eq!(asked, ["2", "3", "4", "1"]);
+    assert!(state.take_spotlight_details().is_empty());
+    // Details reach every copy of the title.
+    let art = std::path::PathBuf::from("/tmp/art-1.jpg");
+    state.spotlight_details("1", Some("The story.".into()), Some(art.clone()));
+    assert_eq!(state.spotlight.rows[1].items[1].summary, "The story.");
+    assert_eq!(state.spotlight.rows[0].items[0].art, Some(art.clone()));
+    // A reload keeps them.
+    state.spotlight_loaded(Ok(rows));
+    assert_eq!(state.spotlight.rows[0].items[0].summary, "The story.");
+    // The chosen title fills the top with its art and words.
+    state.page = crate::state::Page::Apps;
+    state.focus = Target::SpotlightCard(0, 0);
+    let draws = scene(&state).draw;
+    assert!(draws.iter().any(|draw| matches!(draw,
+        crate::renderer::Draw::Image(path, rect, ..)
+            if path.ends_with("art-1.jpg") && rect.w == 1920.)));
+    assert!(draws.iter().any(|draw| matches!(draw,
+        crate::renderer::Draw::Text(value, ..) if value == "The story.")));
+    // Off: nothing is fetched.
+    state.preferences.spotlight_showcase = false;
+    state.spotlight.details_asked.clear();
+    assert!(state.take_spotlight_details().is_empty());
+}
+
+#[test]
 fn the_drawer_can_open_on_spotlight() {
     let mut state = ready();
     state.preferences.spotlight = true;
@@ -5715,6 +5788,7 @@ fn the_drawer_can_open_on_spotlight() {
             poster_path: None,
             poster: None,
             offers: Vec::new(),
+            ..Default::default()
         }],
     }]));
     state.return_home();
@@ -5756,6 +5830,7 @@ fn every_spotlight_row_is_reachable_with_down() {
                     poster_path: None,
                     poster: None,
                     offers: Vec::new(),
+                    ..Default::default()
                 })
                 .collect(),
         })

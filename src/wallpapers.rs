@@ -111,6 +111,8 @@ pub enum Event {
     Spotlight(Result<Vec<crate::plex::Row>, String>),
     /// Every row Spotlight could show (id, title), for its row chooser.
     SpotlightRows(Vec<(String, String)>),
+    /// A card's showcase details: its key, its description if fetched, its art if saved.
+    SpotlightDetails(String, Option<String>, Option<PathBuf>),
 }
 
 enum Command {
@@ -129,6 +131,8 @@ enum Command {
     },
     /// Load Spotlight, leaving out the rows with these ids.
     Spotlight(Vec<String>),
+    /// Fetch one card's showcase details: key, art path, whether its description is needed.
+    SpotlightDetails(String, Option<String>, bool),
 }
 
 pub struct Service {
@@ -216,6 +220,13 @@ impl Service {
     /// and `Event::Spotlight`.
     pub fn spotlight(&self, hidden: Vec<String>) {
         let _ = self.wake.send(Command::Spotlight(hidden));
+    }
+
+    /// Fetches a card's showcase details; answered by `Event::SpotlightDetails`.
+    pub fn spotlight_details(&self, key: String, art_path: Option<String>, need_summary: bool) {
+        let _ = self
+            .wake
+            .send(Command::SpotlightDetails(key, art_path, need_summary));
     }
 
     /// Whether an Unsplash access key is saved on the TV (Discover is offered).
@@ -741,6 +752,16 @@ fn worker(
                 sender.send(Event::Spotlight(Err(error))).is_ok()
             }
         },
+        Command::SpotlightDetails(key, art_path, need_summary) => {
+            let art_dir = directory
+                .parent()
+                .unwrap_or(directory)
+                .join("spotlight-art");
+            let (summary, art) = plex.details(&key, art_path.as_deref(), need_summary, &art_dir);
+            sender
+                .send(Event::SpotlightDetails(key, summary, art))
+                .is_ok()
+        }
         Command::Wake => {
             import();
             true
