@@ -32,6 +32,8 @@ const AHEAD: usize = RATE as usize * 2 * 4;
 const FADE_SECONDS: f32 = 0.6;
 /// The largest track file fetched.
 const FILE_LIMIT: u64 = 200 * 1024 * 1024;
+/// Heard but not taking music for this long, the audio output is opened again.
+const STALL_REOPEN: Duration = Duration::from_secs(3);
 /// After fading out, the stream is paused once it has been silent this long.
 const PAUSE_AFTER: Duration = Duration::from_secs(2);
 
@@ -165,6 +167,23 @@ pub struct Music {
     history: Vec<Track>,
     /// The source the worker plays.
     source: MusicSource,
+    /// The samples played when the output last moved on, and since when it hasn't.
+    stalled: Option<(u64, Instant)>,
+}
+
+/// Opens the TV's audio output, playing from `shared`.
+fn open_output(sdl: &sdl2::Sdl, shared: &Arc<Shared>) -> Result<AudioDevice<Player>, String> {
+    sdl.audio().and_then(|audio| {
+        audio.open_playback(
+            None,
+            &AudioSpecDesired {
+                freq: Some(RATE as i32),
+                channels: Some(2),
+                samples: Some(2048),
+            },
+            |_| Player(shared.clone()),
+        )
+    })
 }
 
 /// What plays now, for the screen.
@@ -215,18 +234,7 @@ impl Music {
         }
         if self.shared.is_none() {
             let shared = Arc::new(Shared::default());
-            let opened = sdl.audio().and_then(|audio| {
-                audio.open_playback(
-                    None,
-                    &AudioSpecDesired {
-                        freq: Some(RATE as i32),
-                        channels: Some(2),
-                        samples: Some(2048),
-                    },
-                    |_| Player(shared.clone()),
-                )
-            });
-            match opened {
+            match open_output(sdl, &shared) {
                 Ok(device) => self.device = Some(device),
                 Err(error) => {
                     eprintln!("Luma music: no audio output: {error}");
@@ -245,6 +253,32 @@ impl Music {
         let (Some(shared), Some(device)) = (&self.shared, &self.device) else {
             return;
         };
+        // Heard, with music ready, yet the output has stopped taking it (another app took
+        // the TV's sound): open the output again.
+        let played = shared.played.load(Ordering::Relaxed);
+        let waiting = shared
+            .samples
+            .lock()
+            .is_ok_and(|samples| !samples.is_empty());
+        let stuck = audible && waiting && shared.gain.load(Ordering::Relaxed) != 0;
+        match self.stalled {
+            Some((at, since)) if stuck && at == played => {
+                if since.elapsed() >= STALL_REOPEN {
+                    eprintln!("Luma music: the audio output stopped; opening it again");
+                    self.stalled = None;
+                    self.device = None;
+                    match open_output(sdl, shared) {
+                        Ok(device) => {
+                            device.resume();
+                            self.device = Some(device);
+                        }
+                        Err(error) => eprintln!("Luma music: no audio output: {error}"),
+                    }
+                    return;
+                }
+            }
+            _ => self.stalled = stuck.then(|| (played, Instant::now())),
+        }
         let target = if audible { level.clamp(0., 1.) } else { 0. };
         shared.target.store(target.to_bits(), Ordering::Relaxed);
         let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));

@@ -2096,6 +2096,16 @@ impl State {
                 self.focus(Target::MusicNote, controls);
                 Some(())
             }
+            // Down from the gear returns to the music controls it was reached from.
+            Target::Nav(2)
+                if self.page == Page::Home
+                    && matches!(direction, Direction::Down)
+                    && self.music_line_shown()
+                    && self.ambient.is_none() =>
+            {
+                self.focus(Target::Music(1), controls);
+                Some(())
+            }
             _ => None,
         }
     }

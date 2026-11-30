@@ -1971,42 +1971,6 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
             feedback.sync(state.preferences.ui_sounds, focused && visible);
-            match state.music_request.take() {
-                Some(true) => music.skip(),
-                Some(false) => music.back(),
-                None => {}
-            }
-            music.sync(
-                &sdl,
-                preferences_path
-                    .parent()
-                    .unwrap_or(std::path::Path::new(".")),
-                state.preferences.music,
-                &state.preferences.music_source,
-                visible
-                    && (focused || lume_in_front.load(std::sync::atomic::Ordering::Relaxed))
-                    && !state.launching
-                    && state.music_audible(),
-                state.preferences.music_level,
-            );
-            // What plays now, for the controls (redrawn as the seconds tick).
-            let now_playing = if state.preferences.music {
-                music.now_playing()
-            } else {
-                None
-            };
-            if now_playing != state.music {
-                state.music = now_playing;
-                state.dirty = true;
-            }
-            let problem = music.problem();
-            if state.preferences.music
-                && problem != music_problem
-                && let Some(problem) = &problem
-            {
-                state.notify(format!("♪ {problem}"));
-            }
-            music_problem = problem;
             if !state.preferences.ui_sounds && state.ui_sounds_unavailable {
                 state.ui_sounds_unavailable = false;
             }
@@ -2063,6 +2027,43 @@ fn run() -> Result<(), String> {
                 scene = compose(&mut state, &assets, pill, pill_width, now);
             }
         }
+        // Music, every frame: skips, fades and what plays now.
+        match state.music_request.take() {
+            Some(true) => music.skip(),
+            Some(false) => music.back(),
+            None => {}
+        }
+        music.sync(
+            &sdl,
+            preferences_path
+                .parent()
+                .unwrap_or(std::path::Path::new(".")),
+            state.preferences.music,
+            &state.preferences.music_source,
+            visible
+                && (focused || lume_in_front.load(std::sync::atomic::Ordering::Relaxed))
+                && !state.launching
+                && state.music_audible(),
+            state.preferences.music_level,
+        );
+        // What plays now, for the controls (redrawn as the seconds tick).
+        let now_playing = if state.preferences.music {
+            music.now_playing()
+        } else {
+            None
+        };
+        if now_playing != state.music {
+            state.music = now_playing;
+            state.dirty = true;
+        }
+        let problem = music.problem();
+        if state.preferences.music
+            && problem != music_problem
+            && let Some(problem) = &problem
+        {
+            state.notify(format!("♪ {problem}"));
+        }
+        music_problem = problem;
         if back_button.held(Instant::now()) {
             press = None;
             let pending = state.back_recents();

@@ -5913,6 +5913,14 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
     state.direction(Direction::Left, &c);
     state.activate();
     assert_eq!(state.music_request.take(), Some(false));
+    // Up from the controls reaches the gear; Down from the gear comes back to them.
+    state.focus = Target::Music(1);
+    let c = controls(&state);
+    state.direction(Direction::Up, &c);
+    assert_eq!(state.focus, Target::Nav(2));
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    assert_eq!(state.focus, Target::Music(1));
     // Home only: silent in ambient.
     state.preferences.music_when = MusicWhen::Home;
     state.ambient = Some(std::time::Instant::now());
