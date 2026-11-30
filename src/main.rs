@@ -19,6 +19,7 @@ mod input_refresh;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 mod luna;
 mod model;
+mod music;
 mod platform;
 mod plex;
 mod raster;
@@ -1085,6 +1086,9 @@ fn run() -> Result<(), String> {
     // Whether a staged Home's relaunch reached the front; see platform::ForegroundCheck.
     let mut foreground = platform::ForegroundCheck::default();
     let mut feedback = feedback::Feedback::default();
+    let mut music = music::Music::default();
+    let mut music_shown: Option<(String, String)> = None;
+    let mut music_problem: Option<String> = None;
     let mut focused = !start_hidden;
     let mut pointer_motion = PointerMotion::default();
     let mut ambient_motion = AmbientMotion::default();
@@ -1960,6 +1964,35 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
             feedback.sync(state.preferences.ui_sounds, focused && visible);
+            music.sync(
+                &sdl,
+                preferences_path
+                    .parent()
+                    .unwrap_or(std::path::Path::new(".")),
+                state.preferences.music,
+                focused && visible,
+                state.preferences.music_level,
+            );
+            // Until the now-playing controls arrive, a new track is announced briefly.
+            let now_playing = music.playing().map(|track| (track.title, track.artist));
+            if state.preferences.music && now_playing.is_some() && now_playing != music_shown {
+                if let Some((title, artist)) = &now_playing {
+                    state.notify(if artist.is_empty() {
+                        format!("♪ {title}")
+                    } else {
+                        format!("♪ {title} · {artist}")
+                    });
+                }
+                music_shown = now_playing;
+            }
+            let problem = music.problem();
+            if state.preferences.music
+                && problem != music_problem
+                && let Some(problem) = &problem
+            {
+                state.notify(format!("♪ {problem}"));
+            }
+            music_problem = problem;
             if !state.preferences.ui_sounds && state.ui_sounds_unavailable {
                 state.ui_sounds_unavailable = false;
             }

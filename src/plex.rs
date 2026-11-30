@@ -298,6 +298,47 @@ impl Client {
         self.server.clone()
     }
 
+    /// The user's server and token, for background music.
+    pub fn connection(&mut self) -> Option<(String, String)> {
+        let token = self.token()?;
+        Some((self.server()?, token))
+    }
+
+    /// A random handful of tracks from the user's music libraries.
+    pub fn random_tracks(&mut self) -> Result<Vec<Track>, String> {
+        let (server, token) = self
+            .connection()
+            .ok_or("Add your Plex token on the phone page first")?;
+        let sections = self.get_json(&server, &token, "/library/sections")?;
+        let mut tracks = Vec::new();
+        for section in sections["MediaContainer"]["Directory"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|section| section["type"].as_str() == Some("artist"))
+        {
+            let Some(key) = section["key"].as_str().filter(|key| library_key(key)) else {
+                continue;
+            };
+            let list = self.get_json(
+                &server,
+                &token,
+                &format!("/library/sections/{key}/all?type=10&sort=random"),
+            )?;
+            tracks.extend(
+                list["MediaContainer"]["Metadata"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(track),
+            );
+        }
+        if tracks.is_empty() {
+            return Err("No music found on the Plex server".into());
+        }
+        Ok(tracks)
+    }
+
     /// Spotlight's rows, with the posters already saved; `fill_posters` fetches the rest.
     /// Rows in `hidden` are listed in `available` but not fetched.
     pub fn rows(&mut self, posters: &Path, hidden: &[String]) -> Result<Vec<Row>, String> {
@@ -984,6 +1025,32 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows.extend(DISCOVER_HUBS[3..].iter().filter_map(|id| by_id(id)));
     rows.extend(DISCOVER_LATE.iter().filter_map(|id| by_id(id)));
     rows
+}
+
+/// One track of the user's music, and where its file is on their server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    /// The file on the server ("/library/parts/123/456/file.flac").
+    pub part: String,
+}
+
+fn track(value: &Value) -> Option<Track> {
+    let part = value["Media"][0]["Part"][0]["key"].as_str()?;
+    (part.starts_with("/library/parts/")
+        && part.len() < 300
+        && !part.contains("..")
+        && part.chars().all(|c| c.is_ascii_graphic()))
+    .then(|| Track {
+        title: value["title"].as_str().unwrap_or_default().to_owned(),
+        artist: value["grandparentTitle"]
+            .as_str()
+            .or(value["originalTitle"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        part: part.to_owned(),
+    })
 }
 
 /// Keeps the `keep` most recently changed files in `directory`, removing the rest.

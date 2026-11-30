@@ -4674,6 +4674,23 @@
     "cs": "Výloha",
     "ca": "Aparador"
   },
+  "backgroundMusic": {
+    "en": "Background music (preview)",
+    "de": "Hintergrundmusik (Vorschau)",
+    "es": "Música de fondo (vista previa)",
+    "zh": "背景音乐（预览）",
+    "zh-tw": "背景音樂（預覽）",
+    "pt": "Música de fundo (pré-visualização)",
+    "it": "Musica di sottofondo (anteprima)",
+    "ru": "Фоновая музыка (предпросмотр)",
+    "pl": "Muzyka w tle (podgląd)",
+    "fr": "Musique de fond (aperçu)",
+    "vi": "Nhạc nền (xem trước)",
+    "nl": "Achtergrondmuziek (preview)",
+    "sv": "Bakgrundsmusik (förhandsvisning)",
+    "cs": "Hudba na pozadí (náhled)",
+    "ca": "Música de fons (previsualització)"
+  },
   "tileLift": {
     "en": "Lift selected tile",
     "de": "Ausgewählte Kachel anheben",

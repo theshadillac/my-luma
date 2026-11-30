@@ -47,6 +47,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             LANDING_ROW,
             TILE_LIFT_ROW,
             DIM_OTHERS_ROW,
+            MUSIC_ROW,
             MORE_APPS_ROW,
         ],
         DRAWER_SECTION => {
@@ -127,6 +128,8 @@ pub const DIM_OTHERS_ROW: usize = 34;
 pub const SPOTLIGHT_ROWS_ROW: usize = 35;
 /// App drawer: Spotlight's layout, rows or showcase.
 pub const SPOTLIGHT_LAYOUT_ROW: usize = 36;
+/// Home: background music (preview).
+pub const MUSIC_ROW: usize = 37;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
@@ -4397,6 +4400,7 @@ impl State {
                     GLASS_CLOCK_ROW => self.preferences.glass_clock = !self.preferences.glass_clock,
                     TILE_LIFT_ROW => self.preferences.tile_lift = !self.preferences.tile_lift,
                     DIM_OTHERS_ROW => self.preferences.dim_others = !self.preferences.dim_others,
+                    MUSIC_ROW => self.preferences.music = !self.preferences.music,
                     MORE_APPS_ROW => {
                         self.preferences.more_apps_hint = self.preferences.more_apps_hint.next()
                     }

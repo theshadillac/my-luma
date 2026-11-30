@@ -697,6 +697,10 @@ pub struct Preferences {
     pub spotlight_hidden: Vec<String>,
     /// Spotlight's showcase layout: the chosen title's art and description above one row.
     pub spotlight_showcase: bool,
+    /// Background music from the user's Plex library while Lume is on screen (preview).
+    pub music: bool,
+    /// The music's loudness, 0 to 1.
+    pub music_level: f32,
     /// Short synthesized navigation, select and Back sounds (off by default).
     pub ui_sounds: bool,
     /// UI sound volume (fork option).
@@ -782,6 +786,8 @@ impl Default for Preferences {
             dim_others: false,
             spotlight_order: Vec::new(),
             spotlight_showcase: false,
+            music: false,
+            music_level: 0.5,
             spotlight_hidden: crate::plex::DEFAULT_HIDDEN.map(String::from).to_vec(),
             ui_sounds: false,
             ui_sound_level: UiSoundLevel::default(),
