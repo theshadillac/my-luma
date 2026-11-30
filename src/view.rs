@@ -9,8 +9,8 @@ use crate::{
         HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT, HOME_STRIP_RIGHT,
         HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW, MORE_APPS_ROW, Overlay,
         PIXEL_SHIFT_ROW, POWER_ON_ROW, Page, QUICK_PANEL_ROW, Rect, SPOTLIGHT_FIRST_ROW,
-        SPOTLIGHT_ROW, SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target, TextField,
-        UI_SOUND_LEVEL_ROW, UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW,
+        SPOTLIGHT_ROW, SPOTLIGHT_ROWS_ROW, SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target,
+        TextField, UI_SOUND_LEVEL_ROW, UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW,
         WEATHER_EFFECTS_ROW, WIDGETS_SECTION,
     },
     weather::{self, Unit},
@@ -2772,6 +2772,23 @@ fn drawer_tabs(out: &mut Scene, state: &State, assets: &Assets) {
         );
         x += width + gap;
     }
+    // Beside the tabs while Spotlight shows: the row chooser.
+    if state.spotlight_open {
+        let rect = Rect::new(x, 52., 56., 56.);
+        let focused = state.focus == Target::DrawerTab(2);
+        out.pill(rect, focused, false);
+        out.icon(
+            assets,
+            "settings",
+            rect.inset(16.),
+            if focused {
+                c(0x2c2c2c, 1.)
+            } else {
+                c(0xeeeeee, 0.73)
+            },
+        );
+        out.control(Target::DrawerTab(2), rect, false);
+    }
 }
 
 /// `value` shortened with an ellipsis to fit `width` at `style`.
@@ -3675,6 +3692,7 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::Inputs) => language.t("inputs"),
                 Some(Subpage::Clock) => language.t("clock"),
                 Some(Subpage::QuickPanel) => language.t("quickSettings"),
+                Some(Subpage::SpotlightRows) => language.t("spotlightRows"),
                 Some(Subpage::Language) => language.t("language"),
                 Some(Subpage::TextRendering) => language.t("textRendering"),
                 Some(Subpage::Collections) => language.t("collections"),
@@ -3762,6 +3780,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 | Subpage::Clock
                 | Subpage::QuickPanel
                 | Subpage::Discover
+                | Subpage::SpotlightRows
         ) {
             match subpage {
                 Subpage::Discover => discover_page(out, state, assets),
@@ -3774,6 +3793,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 Subpage::AppNames => app_name_settings(out, state, assets),
                 Subpage::Clock => clock_settings(out, state, assets),
                 Subpage::QuickPanel => quick_panel_settings(out, state, assets),
+                Subpage::SpotlightRows => spotlight_rows_settings(out, state, assets),
                 _ => unreachable!(),
             }
             if let Some(opened) = state.panel_started {
@@ -3963,7 +3983,8 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             | Subpage::AppNames
             | Subpage::Clock
             | Subpage::QuickPanel
-            | Subpage::Discover => {
+            | Subpage::Discover
+            | Subpage::SpotlightRows => {
                 unreachable!()
             }
             Subpage::Language => Language::ALL
@@ -4137,6 +4158,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     Some(language.t(state.preferences.app_sorting.label_key())),
                     false,
                 ),
+                (SPOTLIGHT_ROWS_ROW, "spotlightRows", "eye", None, true),
                 (
                     SPOTLIGHT_FIRST_ROW,
                     "spotlightFirst",
@@ -4871,6 +4893,50 @@ fn date_settings(out: &mut Scene, state: &State, assets: &Assets) {
 }
 
 /// Settings → General → Quick settings: switch each panel button on or off.
+/// Spotlight's row chooser: every row Plex offers, each on or off, in the user's order. The row
+/// being moved shows arrows in place of its state.
+fn spotlight_rows_settings(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let rows = state.spotlight_arrangement();
+    let top = 164.8 - state.scroll;
+    out.text(
+        language.t(if rows.is_empty() {
+            "spotlightRowsEmpty"
+        } else {
+            "spotlightRowsHint"
+        }),
+        Rect::new(640., top, 1120., 30.),
+        text(19.2, 500, 0.),
+        c(0xffffff, 0.6),
+        false,
+    );
+    for (index, (id, title)) in rows.iter().enumerate() {
+        let hidden = state.preferences.spotlight_hidden.contains(id);
+        let moving = state.spotlight.moving == Some(index);
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target: Target::SpotlightRowItem(index),
+                rect: Rect::new(640., top + 52. + index as f32 * 84., 1120., 72.),
+                title,
+                icon: Some(if hidden { "eye-off" } else { "eye" }),
+                value: Some(if moving {
+                    language.t("spotlightRowMoving")
+                } else if hidden {
+                    language.t("stateOff")
+                } else {
+                    language.t("stateOn")
+                }),
+                description: None,
+                selected: moving,
+                chevron: false,
+            },
+        );
+    }
+}
+
 fn quick_panel_settings(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
     for (index, key) in crate::model::QuickKey::ALL.into_iter().enumerate() {

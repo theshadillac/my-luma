@@ -109,14 +109,26 @@ pub enum Event {
     Restore(Box<crate::model::Preferences>),
     /// Spotlight's Plex rows (or why not).
     Spotlight(Result<Vec<crate::plex::Row>, String>),
+    /// Every row Spotlight could show (id, title), for its row chooser.
+    SpotlightRows(Vec<(String, String)>),
 }
 
 enum Command {
     Wake,
-    Delete { id: String, selected: String },
-    Suggest { query: String, page: u32 },
-    AddSuggestion { id: String, collection: String },
-    Spotlight,
+    Delete {
+        id: String,
+        selected: String,
+    },
+    Suggest {
+        query: String,
+        page: u32,
+    },
+    AddSuggestion {
+        id: String,
+        collection: String,
+    },
+    /// Load Spotlight, leaving out the rows with these ids.
+    Spotlight(Vec<String>),
 }
 
 pub struct Service {
@@ -200,9 +212,10 @@ impl Service {
         self.plex_ready.load(Ordering::Acquire)
     }
 
-    /// Loads Spotlight's Plex rows; answered by `Event::Spotlight`.
-    pub fn spotlight(&self) {
-        let _ = self.wake.send(Command::Spotlight);
+    /// Loads Spotlight's Plex rows, except the hidden ones; answered by `Event::SpotlightRows`
+    /// and `Event::Spotlight`.
+    pub fn spotlight(&self, hidden: Vec<String>) {
+        let _ = self.wake.send(Command::Spotlight(hidden));
     }
 
     /// Whether an Unsplash access key is saved on the TV (Discover is offered).
@@ -704,8 +717,9 @@ fn worker(
                   unsplash: &mut crate::unsplash::Client,
                   plex: &mut crate::plex::Client| match command {
         // Rows first, with the posters already saved, then again once the rest arrived.
-        Command::Spotlight => match plex.rows(&posters) {
+        Command::Spotlight(hidden) => match plex.rows(&posters, &hidden) {
             Ok(mut rows) => {
+                let _ = sender.send(Event::SpotlightRows(plex.available.clone()));
                 let shown = sender.send(Event::Spotlight(Ok(rows.clone()))).is_ok();
                 plex.fill_posters(&mut rows, &posters);
                 let shown = shown && sender.send(Event::Spotlight(Ok(rows.clone()))).is_ok();
@@ -722,7 +736,10 @@ fn worker(
                 );
                 shown && (!badges || sender.send(Event::Spotlight(Ok(rows))).is_ok())
             }
-            Err(error) => sender.send(Event::Spotlight(Err(error))).is_ok(),
+            Err(error) => {
+                let _ = sender.send(Event::SpotlightRows(plex.available.clone()));
+                sender.send(Event::Spotlight(Err(error))).is_ok()
+            }
         },
         Command::Wake => {
             import();

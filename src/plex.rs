@@ -78,6 +78,8 @@ const OFFER_WORKERS: usize = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
+    /// Which row this is, for the row chooser: Plex's hubIdentifier or Lume's own id.
+    pub id: String,
     pub title: String,
     /// The Lume brand key of the service this row is about ("prime-video"); its cards open
     /// that app. None opens Plex.
@@ -105,16 +107,23 @@ const DISCOVER_HUBS: [&str; 4] = [
     "home.watchlist-available",
 ];
 const DISCOVER_LATE: [&str; 1] = ["home.top_watchlisted"];
-/// Services whose trending rows Stephen doesn't want.
-const SKIPPED_SERVICES: [&str; 7] = [
-    "paramount-plus",
-    "paramount-network",
-    "amc",
-    "aande",
-    "sundance-now",
-    "max",
-    "hbo-max",
+/// Rows hidden until the user turns them on in Spotlight's row chooser: trending on services
+/// Stephen doesn't use, and the most-played row.
+pub const DEFAULT_HIDDEN: [&str; 8] = [
+    "home.trend-paramount-plus",
+    "home.trend-paramount-network",
+    "home.trend-amc",
+    "home.trend-aande",
+    "home.trend-sundance-now",
+    "home.trend-max",
+    "home.trend-hbo-max",
+    MOST_PLAYED,
 ];
+/// Lume's own rows, by id.
+pub const CONTINUE_ID: &str = "lume.continue";
+pub const TOP_RATED: &str = "lume.top-rated";
+pub const MOST_PLAYED: &str = "lume.most-played";
+pub const NETWORKS_ID: &str = "lume.networks";
 /// Services always asked for, in this order, even when Plex's home doesn't list them.
 const WANTED_SERVICES: [(&str, &str); 2] = [
     ("netflix", "Trending on Netflix"),
@@ -129,13 +138,16 @@ pub const YOUTUBE_TV: &str = "youtube-tv";
 /// One Spotlight row from Plex Discover: one list, or several merged (the networks).
 #[derive(Debug, PartialEq)]
 struct Hub {
+    /// Plex's hubIdentifier, or Lume's id for a row it makes up.
+    id: String,
     keys: Vec<String>,
     title: String,
     service: Option<&'static str>,
 }
 
-fn row(title: &str, service: Option<&'static str>, items: Vec<Item>) -> Row {
+fn row(id: &str, title: &str, service: Option<&'static str>, items: Vec<Item>) -> Row {
     Row {
+        id: id.to_owned(),
         title: title.to_owned(),
         service,
         items,
@@ -164,6 +176,9 @@ pub struct Client {
     server_path: PathBuf,
     /// The server found last, so a refresh needn't search the network again.
     server: Option<String>,
+    /// Every row Spotlight could show at the last load (id, title), shown or hidden, in
+    /// Lume's default order: the row chooser lists them.
+    pub available: Vec<(String, String)>,
 }
 
 impl Client {
@@ -178,6 +193,7 @@ impl Client {
             token_path: preferences_directory.join("plex-token"),
             server_path: preferences_directory.join("plex-server"),
             server: None,
+            available: Vec::new(),
         }
     }
 
@@ -242,7 +258,10 @@ impl Client {
     }
 
     /// Spotlight's rows, with the posters already saved; `fill_posters` fetches the rest.
-    pub fn rows(&mut self, posters: &Path) -> Result<Vec<Row>, String> {
+    /// Rows in `hidden` are listed in `available` but not fetched.
+    pub fn rows(&mut self, posters: &Path, hidden: &[String]) -> Result<Vec<Row>, String> {
+        let shown = |id: &str| !hidden.iter().any(|hidden| hidden == id);
+        self.available = vec![(CONTINUE_ID.into(), CONTINUE_WATCHING.into())];
         let loading = Instant::now();
         let token = self
             .token()
@@ -250,7 +269,9 @@ impl Client {
         let server = self.server();
         let mut rows = Vec::new();
         let mut local_error = None;
-        if let Some(server) = &server {
+        if let Some(server) = &server
+            && shown(CONTINUE_ID)
+        {
             match self.get_json(server, &token, "/library/onDeck") {
                 Ok(mut deck) => {
                     keep_recent(&mut deck, unix_now());
@@ -258,7 +279,7 @@ impl Client {
                         .into_iter()
                         .filter(|item| item.progress > 0.)
                         .collect();
-                    rows.push(row(CONTINUE_WATCHING, None, continuing));
+                    rows.push(row(CONTINUE_ID, CONTINUE_WATCHING, None, continuing));
                 }
                 Err(error) => {
                     // The server may have moved (new address): look again next time.
@@ -267,13 +288,24 @@ impl Client {
                 }
             }
         }
-        let discovered = self.discover_rows(&token);
+        let (discovered, listed) = self.discover_rows(&token, &shown);
+        self.available.extend(listed);
+        self.available.extend([
+            (
+                TOP_RATED.to_string(),
+                "Top rated in your library".to_string(),
+            ),
+            (
+                MOST_PLAYED.to_string(),
+                "Most played in your library".to_string(),
+            ),
+        ]);
         let reached_discover = !discovered.is_empty();
         rows.extend(discovered);
         if let Some(server) = &server
             && local_error.is_none()
         {
-            rows.extend(self.library_rows(server, &token));
+            rows.extend(self.library_rows(server, &token, &shown));
         }
         for row in &rows {
             eprintln!("Luma spotlight: {}: {} cards", row.title, row.items.len());
@@ -445,17 +477,28 @@ impl Client {
         Ok(bytes)
     }
 
-    /// Plex's discovery rows for the services chosen in the user's Plex account.
-    fn discover_rows(&self, token: &str) -> Vec<Row> {
+    /// Plex's discovery rows for the services chosen in the user's Plex account, and every
+    /// row offered (id, title), shown or not.
+    fn discover_rows(
+        &self,
+        token: &str,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> (Vec<Row>, Vec<(String, String)>) {
         let home = match self.get_json(&discover_base(), token, "/hubs/sections/home") {
             Ok(home) => home,
             Err(error) => {
                 eprintln!("Luma spotlight: Plex Discover: {error}");
-                return Vec::new();
+                return (Vec::new(), Vec::new());
             }
         };
-        discover_hubs(&home)
+        let hubs = discover_hubs(&home);
+        let listed = hubs
+            .iter()
+            .map(|hub| (hub.id.clone(), hub.title.clone()))
+            .collect();
+        let rows = hubs
             .into_iter()
+            .filter(|hub| shown(&hub.id))
             .filter_map(|hub| {
                 let lists: Vec<Vec<Item>> = hub
                     .keys
@@ -474,13 +517,18 @@ impl Client {
                     })
                     .map(|list| items(&list))
                     .collect();
-                (!lists.is_empty()).then(|| row(&hub.title, hub.service, interleave(lists)))
+                (!lists.is_empty())
+                    .then(|| row(&hub.id, &hub.title, hub.service, interleave(lists)))
             })
-            .collect()
+            .collect();
+        (rows, listed)
     }
 
     /// From the user's own movie and TV libraries: top rated not yet watched, most played.
-    fn library_rows(&self, server: &str, token: &str) -> Vec<Row> {
+    fn library_rows(&self, server: &str, token: &str, shown: &dyn Fn(&str) -> bool) -> Vec<Row> {
+        if !shown(TOP_RATED) && !shown(MOST_PLAYED) {
+            return Vec::new();
+        }
         let sections = match self.get_json(server, token, "/library/sections") {
             Ok(sections) => sections,
             Err(error) => {
@@ -539,11 +587,25 @@ impl Client {
                 .or(value["rating"].as_f64())
                 .unwrap_or(0.)
         };
-        vec![row(
-            "Top rated in your library",
-            None,
-            gather("unwatched=1&sort=audienceRating:desc", &rating),
-        )]
+        let plays = |value: &Value| value["viewCount"].as_f64().unwrap_or(0.);
+        let mut rows = Vec::new();
+        if shown(TOP_RATED) {
+            rows.push(row(
+                TOP_RATED,
+                "Top rated in your library",
+                None,
+                gather("unwatched=1&sort=audienceRating:desc", &rating),
+            ));
+        }
+        if shown(MOST_PLAYED) {
+            rows.push(row(
+                MOST_PLAYED,
+                "Most played in your library",
+                None,
+                gather("sort=viewCount:desc", &plays),
+            ));
+        }
+        rows
     }
 
     /// A small poster (about 240 × 360). TMDB posters come straight from TMDB at a small
@@ -688,6 +750,7 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     let listed = |hub: &Value| -> Option<Hub> {
         let key = hub["key"].as_str().filter(|key| safe_key(key))?;
         Some(Hub {
+            id: hub["hubIdentifier"].as_str().unwrap_or(key).to_owned(),
             keys: vec![key.to_owned()],
             title: hub["title"].as_str().unwrap_or_default().to_owned(),
             service: hub["platform"].as_str().and_then(service_brand),
@@ -743,6 +806,7 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows.extend(DISCOVER_HUBS[1..3].iter().filter_map(|id| by_id(id)));
     for (platform, title) in WANTED_SERVICES {
         rows.push(listed_for(platform).unwrap_or_else(|| Hub {
+            id: format!("home.trend-{platform}"),
             keys: vec![trend_key(platform)],
             title: title.to_owned(),
             service: service_brand(platform),
@@ -752,13 +816,13 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
         trending
             .iter()
             .filter(|(platform, _)| {
-                !SKIPPED_SERVICES.contains(platform)
-                    && !NETWORKS.contains(platform)
+                !NETWORKS.contains(platform)
                     && !WANTED_SERVICES.iter().any(|(wanted, _)| wanted == platform)
             })
             .filter_map(|(_, hub)| listed(hub)),
     );
     rows.push(Hub {
+        id: NETWORKS_ID.into(),
         keys: NETWORKS
             .iter()
             .map(|network| {
@@ -1079,22 +1143,29 @@ mod tests {
                 "Trending on Netflix",
                 "Trending on Apple TV",
                 "Trending on Prime Video",
+                "Trending on AMC",
                 "Trending on Network TV",
                 "Available on Your Services",
                 "Most Watchlisted This Week"
             ]
         );
         assert_eq!(hubs[3].keys, ["/hubs/sections/home/trend-netflix"]);
+        // Rows carry ids for the row chooser: Plex's own, or Lume's.
+        assert_eq!(hubs[3].id, "home.trend-netflix");
+        assert_eq!(hubs[6].id, "home.trend-amc");
+        assert_eq!(hubs[7].id, NETWORKS_ID);
+        // AMC is offered but hidden until turned on.
+        assert!(DEFAULT_HIDDEN.contains(&"home.trend-amc"));
         assert_eq!(hubs[3].service, Some("netflix"));
         assert_eq!(hubs[4].service, Some("apple-tv"));
         assert_eq!(hubs[5].service, Some("prime-video"));
-        assert_eq!(hubs[6].service, Some(YOUTUBE_TV));
-        assert_eq!(hubs[6].keys.len(), 4);
+        assert_eq!(hubs[7].service, Some(YOUTUBE_TV));
+        assert_eq!(hubs[7].keys.len(), 4);
         assert_eq!(
-            hubs[6].keys[0], "/hubs/sections/home/trend-nbc-x",
+            hubs[7].keys[0], "/hubs/sections/home/trend-nbc-x",
             "a listed network keeps its own list"
         );
-        assert_eq!(hubs[6].keys[1], "/hubs/sections/home/trend-abc");
+        assert_eq!(hubs[7].keys[1], "/hubs/sections/home/trend-abc");
         let card = |key: &str| Item {
             key: key.into(),
             title: key.into(),

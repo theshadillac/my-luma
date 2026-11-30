@@ -5437,11 +5437,13 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
     };
     state.spotlight_loaded(Ok(vec![
         crate::plex::Row {
+            id: crate::plex::CONTINUE_ID.into(),
             title: "Continue watching".into(),
             service: None,
             items: vec![item("1"), item("2"), item("3")],
         },
         crate::plex::Row {
+            id: "home.trend-amazon-prime-video".into(),
             title: "Trending on Prime Video".into(),
             service: Some("prime-video"),
             items: vec![item("4")],
@@ -5504,6 +5506,7 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
     );
     let mut rows = state.spotlight.rows.clone();
     rows.push(crate::plex::Row {
+        id: crate::plex::NETWORKS_ID.into(),
         title: crate::plex::NETWORK_TITLE.into(),
         service: Some(crate::plex::YOUTUBE_TV),
         items: vec![item("5")],
@@ -5587,6 +5590,104 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
 }
 
 #[test]
+fn spotlight_rows_keep_the_users_order_with_new_rows_after_their_neighbour() {
+    use crate::state::arrange;
+    let rows = |ids: &[&str]| -> Vec<(String, String)> {
+        ids.iter()
+            .map(|id| (id.to_string(), id.to_uppercase()))
+            .collect()
+    };
+    let ids = |list: Vec<(String, String)>| list.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    // Nothing saved: Lume's order.
+    assert_eq!(ids(arrange(&rows(&["a", "b", "c"]), &[])), ["a", "b", "c"]);
+    // Saved order wins; a new row ("santa", after "a" in Lume's order) goes after "a".
+    let saved = ["c".to_string(), "a".to_string(), "b".to_string()];
+    assert_eq!(
+        ids(arrange(&rows(&["a", "santa", "b", "c"]), &saved)),
+        ["c", "a", "santa", "b"]
+    );
+    // A row Plex no longer offers drops out; a new first row goes first.
+    assert_eq!(
+        ids(arrange(&rows(&["new", "a", "c"]), &saved)),
+        ["new", "c", "a"]
+    );
+}
+
+#[test]
+fn the_row_chooser_turns_rows_off_and_moves_them() {
+    use crate::state::{DRAWER_SECTION, SPOTLIGHT_ROWS_ROW, Subpage};
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    assert!(
+        crate::state::section_rows(DRAWER_SECTION, &state.preferences)
+            .contains(&SPOTLIGHT_ROWS_ROW)
+    );
+    let row = |id: &str| crate::plex::Row {
+        id: id.into(),
+        title: id.into(),
+        service: None,
+        items: vec![crate::plex::Item {
+            key: format!("{id}1"),
+            title: id.into(),
+            subtitle: String::new(),
+            progress: 0.,
+            poster_path: None,
+            poster: None,
+            offers: Vec::new(),
+        }],
+    };
+    state.spotlight.available = ["one", "two", "three"]
+        .map(|id| (id.to_string(), id.to_string()))
+        .to_vec();
+    state.spotlight_loaded(Ok(vec![row("one"), row("two"), row("three")]));
+    // The button beside the tabs opens the chooser in Settings.
+    state.open(1);
+    state.focus = Target::DrawerTab(2);
+    state.activate();
+    assert_eq!(state.subpage, Some(Subpage::SpotlightRows));
+    assert_eq!(state.focus, Target::SpotlightRowItem(0));
+    // OK turns "one" off; Spotlight loads again without it.
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(
+        state
+            .preferences
+            .spotlight_hidden
+            .contains(&"one".to_string())
+    );
+    assert!(state.spotlight.loaded.is_none());
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(
+        !state
+            .preferences
+            .spotlight_hidden
+            .contains(&"one".to_string())
+    );
+    // Right picks "one" up; Down twice moves it last; the loaded rows follow at once.
+    let c = controls(&state);
+    state.direction(Direction::Right, &c);
+    assert_eq!(state.spotlight.moving, Some(0));
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    assert_eq!(state.preferences.spotlight_order, ["two", "three", "one"]);
+    assert_eq!(state.focus, Target::SpotlightRowItem(2));
+    let titles: Vec<&str> = state
+        .spotlight
+        .rows
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(titles, ["two", "three", "one"]);
+    // OK drops it; Left then leaves the chooser.
+    assert!(state.activate().is_empty());
+    assert_eq!(state.spotlight.moving, None);
+    let c = controls(&state);
+    state.direction(Direction::Left, &c);
+    assert_eq!(state.subpage, None);
+}
+
+#[test]
 fn the_drawer_can_open_on_spotlight() {
     let mut state = ready();
     state.preferences.spotlight = true;
@@ -5603,6 +5704,7 @@ fn the_drawer_can_open_on_spotlight() {
     assert!(!state.take_spotlight_load(), "only once while loading");
     // Rows loaded earlier: the drawer opens on the first card of the first row.
     state.spotlight_loaded(Ok(vec![crate::plex::Row {
+        id: "recent".into(),
         title: "Recently added".into(),
         service: None,
         items: vec![crate::plex::Item {
@@ -5642,6 +5744,7 @@ fn every_spotlight_row_is_reachable_with_down() {
     state.select_drawer_tab(true);
     let rows = (0..8)
         .map(|row| crate::plex::Row {
+            id: format!("row{row}"),
             title: format!("Row {row}"),
             service: None,
             items: (0..12)

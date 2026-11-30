@@ -394,7 +394,9 @@ fn effects(
                 wallpapers.delete(id, state.preferences.background.clone())
             }
             Effect::Suggest { query, page } => wallpapers.suggest(query, page),
-            Effect::LoadSpotlight => wallpapers.spotlight(),
+            Effect::LoadSpotlight => {
+                wallpapers.spotlight(state.preferences.spotlight_hidden.clone())
+            }
             Effect::AddSuggestion { id, collection } => wallpapers.add_suggestion(id, collection),
             Effect::Recent {
                 generation,
@@ -1183,6 +1185,9 @@ fn run() -> Result<(), String> {
                 }
                 wallpapers::Event::Suggestions(page, result) => state.suggestions(page, result),
                 wallpapers::Event::Spotlight(result) => state.spotlight_loaded(result),
+                wallpapers::Event::SpotlightRows(available) => {
+                    state.spotlight.available = available
+                }
                 wallpapers::Event::SuggestionAdded(id, result) => {
                     state.suggestion_added(&id, result)
                 }
@@ -1244,7 +1249,7 @@ fn run() -> Result<(), String> {
         }
         let unix = state::unix_now();
         if state.take_spotlight_load() {
-            wallpaper_service.spotlight();
+            wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone());
         }
         let plex_ready = wallpaper_service.plex_ready();
         if state.plex_ready != plex_ready {
@@ -1258,7 +1263,7 @@ fn run() -> Result<(), String> {
                     .iter()
                     .any(|effect| matches!(effect, Effect::LoadSpotlight))
             {
-                wallpaper_service.spotlight();
+                wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone());
             }
         }
         let ready = wallpaper_service.unsplash_ready();

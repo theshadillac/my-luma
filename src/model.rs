@@ -691,6 +691,10 @@ pub struct Preferences {
     pub spotlight_first: bool,
     /// On Home, the other app tiles turn translucent around the selected one (fork option).
     pub dim_others: bool,
+    /// Spotlight's rows in the user's order, by row id; rows not listed keep Lume's order.
+    pub spotlight_order: Vec<String>,
+    /// Spotlight rows the user turned off, by row id.
+    pub spotlight_hidden: Vec<String>,
     /// Short synthesized navigation, select and Back sounds (off by default).
     pub ui_sounds: bool,
     /// UI sound volume (fork option).
@@ -774,6 +778,8 @@ impl Default for Preferences {
             spotlight: false,
             spotlight_first: false,
             dim_others: false,
+            spotlight_order: Vec::new(),
+            spotlight_hidden: crate::plex::DEFAULT_HIDDEN.map(String::from).to_vec(),
             ui_sounds: false,
             ui_sound_level: UiSoundLevel::default(),
             ui_sound_output: None,

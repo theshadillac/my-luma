@@ -53,6 +53,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             let mut rows = vec![DRAWER_TOOLBAR_ROW, APP_SORTING_ROW, SPOTLIGHT_ROW];
             if preferences.spotlight {
                 rows.push(SPOTLIGHT_FIRST_ROW);
+                rows.push(SPOTLIGHT_ROWS_ROW);
             }
             rows
         }
@@ -121,6 +122,8 @@ pub const SPOTLIGHT_ROW: usize = 32;
 pub const SPOTLIGHT_FIRST_ROW: usize = 33;
 /// Home: the other tiles turn translucent around the selected one.
 pub const DIM_OTHERS_ROW: usize = 34;
+/// App drawer: Spotlight's row chooser.
+pub const SPOTLIGHT_ROWS_ROW: usize = 35;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
@@ -249,7 +252,10 @@ pub enum Target {
     Browse,
     Filter(usize),
     /// The app drawer's tabs when Spotlight is on: 0 Apps, 1 Spotlight.
+    /// The drawer's Apps and Spotlight tabs; 2 is the row chooser's button beside them.
     DrawerTab(usize),
+    /// A row in Spotlight's row chooser, by its place in the list.
+    SpotlightRowItem(usize),
     /// A Spotlight card: row, then position in the row.
     SpotlightCard(usize, usize),
     ClearFilter,
@@ -400,6 +406,8 @@ pub enum Subpage {
     MoveCollection(String),
     /// Unsplash suggestions for the collection the gallery shows.
     Discover,
+    /// Spotlight's rows: turn each on or off, and move them.
+    SpotlightRows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -1837,7 +1845,18 @@ impl State {
         self.spotlight.loading = false;
         self.spotlight.loaded = Some(Instant::now());
         match result {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                let order: Vec<String> = self
+                    .spotlight_arrangement()
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                rows.sort_by_key(|row| {
+                    order
+                        .iter()
+                        .position(|id| *id == row.id)
+                        .unwrap_or(usize::MAX)
+                });
                 self.spotlight.columns = rows
                     .iter()
                     .enumerate()
@@ -1856,6 +1875,96 @@ impl State {
             Err(error) => self.spotlight.error = Some(error),
         }
         self.dirty = true;
+    }
+
+    /// Opens Spotlight's row chooser in Settings.
+    fn open_spotlight_rows(&mut self) {
+        self.subpage = Some(Subpage::SpotlightRows);
+        self.spotlight.moving = None;
+        self.focus = Target::SpotlightRowItem(0);
+        self.scroll = 0.;
+        self.dirty = true;
+    }
+
+    /// OK on a row in the chooser: drops a row being moved, otherwise turns it on or off
+    /// (Spotlight loads again next time it opens).
+    fn toggle_spotlight_row(&mut self, index: usize) -> Vec<Effect> {
+        if self.spotlight.moving.take().is_some() {
+            self.dirty = true;
+            return vec![];
+        }
+        let Some((id, _)) = self.spotlight_arrangement().into_iter().nth(index) else {
+            return vec![];
+        };
+        let hidden = &mut self.preferences.spotlight_hidden;
+        if let Some(at) = hidden.iter().position(|known| *known == id) {
+            hidden.remove(at);
+        } else {
+            hidden.push(id);
+        }
+        self.spotlight.loaded = None;
+        self.dirty = true;
+        vec![Effect::Save]
+    }
+
+    /// Up, Down, Left and Right in the row chooser. Right picks a row up to move it; Up and
+    /// Down then move it; Right, Left or OK drop it. Otherwise Left leaves the chooser.
+    fn spotlight_rows_direction(
+        &mut self,
+        direction: Direction,
+        controls: &[Control],
+    ) -> Option<Vec<Effect>> {
+        let Target::SpotlightRowItem(index) = self.focus else {
+            return None;
+        };
+        let count = self.spotlight_arrangement().len();
+        if let Some(moving) = self.spotlight.moving {
+            let to = match direction {
+                Direction::Up if moving > 0 => moving - 1,
+                Direction::Down if moving + 1 < count => moving + 1,
+                Direction::Up | Direction::Down => return Some(vec![]),
+                Direction::Left | Direction::Right => {
+                    self.spotlight.moving = None;
+                    self.dirty = true;
+                    return Some(vec![]);
+                }
+            };
+            let mut order: Vec<String> = self
+                .spotlight_arrangement()
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect();
+            order.swap(moving, to);
+            self.preferences.spotlight_order = order;
+            self.spotlight.moving = Some(to);
+            // The rows already loaded take the new order at once.
+            let rows = std::mem::take(&mut self.spotlight.rows);
+            let loaded = self.spotlight.loaded;
+            self.spotlight_loaded(Ok(rows));
+            self.spotlight.loaded = loaded;
+            self.focus(Target::SpotlightRowItem(to), controls);
+            return Some(vec![Effect::Save]);
+        }
+        match direction {
+            Direction::Up if index > 0 => self.focus(Target::SpotlightRowItem(index - 1), controls),
+            Direction::Up => self.focus(Target::Nav(2), controls),
+            Direction::Down if index + 1 < count => {
+                self.focus(Target::SpotlightRowItem(index + 1), controls)
+            }
+            Direction::Down => {}
+            Direction::Right => {
+                self.spotlight.moving = Some(index);
+                self.dirty = true;
+            }
+            Direction::Left => self.close_subpage(),
+        }
+        Some(vec![])
+    }
+
+    /// The row chooser's list: every row Plex offers (id, title), in the user's order. Rows the
+    /// user hasn't placed yet keep their spot after the row before them in Lume's order.
+    pub fn spotlight_arrangement(&self) -> Vec<(String, String)> {
+        arrange(&self.spotlight.available, &self.preferences.spotlight_order)
     }
 
     /// The card at `row` (clamped), at `column` (clamped); the Spotlight tab when empty.
@@ -1877,9 +1986,19 @@ impl State {
         match self.focus.clone() {
             Target::DrawerTab(_) => {
                 match direction {
+                    Direction::Left if self.focus == Target::DrawerTab(2) => {
+                        self.focus(Target::DrawerTab(1), controls);
+                    }
                     Direction::Left => {
                         self.focus(Target::DrawerTab(0), controls);
                         return Some(self.select_drawer_tab(false));
+                    }
+                    // From Spotlight's tab, Right goes on to the row chooser's button.
+                    Direction::Right
+                        if self.spotlight_open
+                            && matches!(self.focus, Target::DrawerTab(1 | 2)) =>
+                    {
+                        self.focus(Target::DrawerTab(2), controls);
                     }
                     Direction::Right => {
                         self.focus(Target::DrawerTab(1), controls);
@@ -2512,6 +2631,10 @@ impl State {
             Some(Subpage::Inputs) => Target::Widget(3),
             Some(Subpage::Clock) => Target::Setting(1),
             Some(Subpage::QuickPanel) => Target::Setting(QUICK_PANEL_ROW),
+            Some(Subpage::SpotlightRows) => {
+                self.spotlight.moving = None;
+                Target::Setting(SPOTLIGHT_ROWS_ROW)
+            }
             Some(Subpage::ClockFormat) => {
                 self.subpage = Some(Subpage::Clock);
                 Target::ClockFormat
@@ -2936,6 +3059,12 @@ impl State {
             }
             if self.page == Page::Apps
                 && let Some(effects) = self.spotlight_direction(direction, controls)
+            {
+                return effects;
+            }
+            if self.page == Page::Settings
+                && self.subpage == Some(Subpage::SpotlightRows)
+                && let Some(effects) = self.spotlight_rows_direction(direction, controls)
             {
                 return effects;
             }
@@ -3812,7 +3941,13 @@ impl State {
                 self.pressed = None;
             }
             Target::TvSettings => return vec![Effect::Launch("com.palm.app.settings".into())],
+            Target::DrawerTab(2) => {
+                self.open(2);
+                self.section = DRAWER_SECTION;
+                self.open_spotlight_rows();
+            }
             Target::DrawerTab(tab) => return self.select_drawer_tab(tab == 1),
+            Target::SpotlightRowItem(index) => return self.toggle_spotlight_row(index),
             // Apps take no links to a title from other apps: a card in a service's row opens
             // that service's app when installed, every other card opens Plex.
             // A card opens the first of the user's services its title streams on, otherwise
@@ -4199,6 +4334,10 @@ impl State {
                     SPOTLIGHT_FIRST_ROW => {
                         self.preferences.spotlight_first = !self.preferences.spotlight_first;
                     }
+                    SPOTLIGHT_ROWS_ROW => {
+                        self.open_spotlight_rows();
+                        return vec![];
+                    }
                     SPOTLIGHT_ROW => {
                         self.preferences.spotlight = !self.preferences.spotlight;
                         if !self.preferences.spotlight {
@@ -4561,7 +4700,8 @@ impl State {
                         | Subpage::Weather
                         | Subpage::Shortcuts
                         | Subpage::Inputs
-                        | Subpage::Discover,
+                        | Subpage::Discover
+                        | Subpage::SpotlightRows,
                     ) => {
                         return vec![];
                     }
@@ -4842,6 +4982,31 @@ pub struct Spotlight {
     pub loaded: Option<Instant>,
     /// The position last focused in each row, so Up and Down come back to it.
     pub columns: Vec<usize>,
+    /// Every row Plex offered at the last load (id, title), in Lume's default order.
+    pub available: Vec<(String, String)>,
+    /// In the row chooser, the row being moved, by its place in the list.
+    pub moving: Option<usize>,
+}
+
+/// `available` (id, title) in Lume's order, rearranged by `saved` (ids in the user's order).
+/// An id `saved` lacks goes right after the nearest row before it in Lume's order that is
+/// already placed, or first.
+pub fn arrange(available: &[(String, String)], saved: &[String]) -> Vec<(String, String)> {
+    let mut result: Vec<(String, String)> = saved
+        .iter()
+        .filter_map(|id| available.iter().find(|(known, _)| known == id).cloned())
+        .collect();
+    for (index, entry) in available.iter().enumerate() {
+        if result.iter().any(|(id, _)| *id == entry.0) {
+            continue;
+        }
+        let after = available[..index]
+            .iter()
+            .rev()
+            .find_map(|(before, _)| result.iter().position(|(id, _)| id == before));
+        result.insert(after.map_or(0, |at| at + 1), entry.clone());
+    }
+    result
 }
 
 /// Spotlight reloads when shown after this long.
