@@ -287,6 +287,62 @@ fn deserialize_clock_position<'de, D: serde::Deserializer<'de>>(
     )
 }
 
+/// When background music plays: on Home, on the ambient screen, or both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MusicWhen {
+    Home,
+    Ambient,
+    #[default]
+    Both,
+}
+
+impl MusicWhen {
+    pub const ALL: [Self; 3] = [Self::Home, Self::Ambient, Self::Both];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Home => "musicHome",
+            Self::Ambient => "musicAmbient",
+            Self::Both => "musicBoth",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|w| *w == self).unwrap_or(2) + 1) % Self::ALL.len()]
+    }
+}
+
+fn deserialize_music_when<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<MusicWhen, D::Error> {
+    Ok(
+        match serde_json::Value::deserialize(deserializer)?.as_str() {
+            Some("home") => MusicWhen::Home,
+            Some("ambient") => MusicWhen::Ambient,
+            _ => MusicWhen::Both,
+        },
+    )
+}
+
+/// How the music shows on Home: a now-playing line under the weather, or a note by the gear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MusicDisplay {
+    #[default]
+    NowPlaying,
+    Note,
+}
+
+fn deserialize_music_display<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<MusicDisplay, D::Error> {
+    Ok(
+        match serde_json::Value::deserialize(deserializer)?.as_str() {
+            Some("note") => MusicDisplay::Note,
+            _ => MusicDisplay::NowPlaying,
+        },
+    )
+}
+
 /// How the big Home and ambient clock is drawn (fork option). Glass is the original.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -697,10 +753,16 @@ pub struct Preferences {
     pub spotlight_hidden: Vec<String>,
     /// Spotlight's showcase layout: the chosen title's art and description above one row.
     pub spotlight_showcase: bool,
-    /// Background music from the user's Plex library while Lume is on screen (preview).
+    /// Background music from the user's Plex library while Lume is on screen.
     pub music: bool,
     /// The music's loudness, 0 to 1.
     pub music_level: f32,
+    /// When the music plays: Home, ambient or both.
+    #[serde(deserialize_with = "deserialize_music_when")]
+    pub music_when: MusicWhen,
+    /// How the music shows on Home.
+    #[serde(deserialize_with = "deserialize_music_display")]
+    pub music_display: MusicDisplay,
     /// Short synthesized navigation, select and Back sounds (off by default).
     pub ui_sounds: bool,
     /// UI sound volume (fork option).
@@ -788,6 +850,8 @@ impl Default for Preferences {
             spotlight_showcase: false,
             music: false,
             music_level: 0.5,
+            music_when: MusicWhen::Both,
+            music_display: MusicDisplay::NowPlaying,
             spotlight_hidden: crate::plex::DEFAULT_HIDDEN.map(String::from).to_vec(),
             ui_sounds: false,
             ui_sound_level: UiSoundLevel::default(),

@@ -40,16 +40,22 @@ pub const SECTION_KEYS: [&str; 7] = [
 pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
     let ui_sounds = preferences.ui_sounds;
     match section {
-        HOME_SECTION => vec![
-            0,
-            1,
-            GLASS_CLOCK_ROW,
-            LANDING_ROW,
-            TILE_LIFT_ROW,
-            DIM_OTHERS_ROW,
-            MUSIC_ROW,
-            MORE_APPS_ROW,
-        ],
+        HOME_SECTION => {
+            let mut rows = vec![
+                0,
+                1,
+                GLASS_CLOCK_ROW,
+                LANDING_ROW,
+                TILE_LIFT_ROW,
+                DIM_OTHERS_ROW,
+                MUSIC_ROW,
+            ];
+            if preferences.music {
+                rows.extend([MUSIC_WHEN_ROW, MUSIC_LEVEL_ROW, MUSIC_DISPLAY_ROW]);
+            }
+            rows.push(MORE_APPS_ROW);
+            rows
+        }
         DRAWER_SECTION => {
             let mut rows = vec![DRAWER_TOOLBAR_ROW, APP_SORTING_ROW, SPOTLIGHT_ROW];
             if preferences.spotlight {
@@ -128,8 +134,11 @@ pub const DIM_OTHERS_ROW: usize = 34;
 pub const SPOTLIGHT_ROWS_ROW: usize = 35;
 /// App drawer: Spotlight's layout, rows or showcase.
 pub const SPOTLIGHT_LAYOUT_ROW: usize = 36;
-/// Home: background music (preview).
+/// Home: background music, and (when on) when it plays, its level and how it shows.
 pub const MUSIC_ROW: usize = 37;
+pub const MUSIC_WHEN_ROW: usize = 38;
+pub const MUSIC_LEVEL_ROW: usize = 39;
+pub const MUSIC_DISPLAY_ROW: usize = 40;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
@@ -262,6 +271,10 @@ pub enum Target {
     DrawerTab(usize),
     /// A row in Spotlight's row chooser, by its place in the list.
     SpotlightRowItem(usize),
+    /// The music controls: 0 back, 1 play or pause, 2 next, 3 music settings.
+    Music(usize),
+    /// The note by the gear (Music display: Note only): opens the music controls.
+    MusicNote,
     /// A Spotlight card: row, then position in the row.
     SpotlightCard(usize, usize),
     ClearFilter,
@@ -531,6 +544,13 @@ pub struct State {
     settle_focus: bool,
     /// Set when the TV refused the audio device for UI sounds; shown in Settings.
     pub ui_sounds_unavailable: bool,
+    /// Background music: what plays now (set by the main loop), whether the user paused it,
+    /// whether the note's controls are open, and a Skip or Back for the main loop to carry
+    /// out (true is Skip).
+    pub music: Option<crate::music::NowPlaying>,
+    pub music_paused: bool,
+    pub music_panel: bool,
+    pub music_request: Option<bool>,
     /// What the TV did with the last UI sound, e.g. "pulseaudio · playing"; shown in Settings.
     pub ui_sounds_detail: Option<String>,
     /// Playback outputs the TV offers for UI sounds (filled once audio is first used).
@@ -586,6 +606,10 @@ impl State {
             ambient_armed: false,
             settle_focus: true,
             ui_sounds_unavailable: false,
+            music: None,
+            music_paused: false,
+            music_panel: false,
+            music_request: None,
             ui_sounds_detail: None,
             ui_sound_outputs: Vec::new(),
             lift_levels: (0., 1.),
@@ -1996,6 +2020,72 @@ impl State {
         self.dirty = true;
     }
 
+    /// Whether the music should be heard now: on, not paused, and on the right screen.
+    pub fn music_audible(&self) -> bool {
+        use crate::model::MusicWhen;
+        self.preferences.music
+            && !self.music_paused
+            && match self.preferences.music_when {
+                MusicWhen::Both => true,
+                MusicWhen::Home => self.ambient.is_none(),
+                MusicWhen::Ambient => self.ambient.is_some(),
+            }
+    }
+
+    /// The now-playing line under the weather (it needs the glass clock's block).
+    pub fn music_line_shown(&self) -> bool {
+        self.preferences.music
+            && self.preferences.glass_clock
+            && self.preferences.music_display == crate::model::MusicDisplay::NowPlaying
+    }
+
+    /// The note by the gear, when the music shows that way (or can't show as a line).
+    pub fn music_note_shown(&self) -> bool {
+        self.preferences.music && self.page == Page::Home && !self.music_line_shown()
+    }
+
+    /// Arrows on the music controls and the note. Left and Right walk back, play, next and
+    /// settings; Up leaves for the gear (or the note above the opened controls); Down goes
+    /// to the favourites.
+    fn music_direction(&mut self, direction: Direction, controls: &[Control]) -> Option<()> {
+        match self.focus {
+            Target::Music(index) => {
+                match direction {
+                    Direction::Left if index > 0 => self.focus(Target::Music(index - 1), controls),
+                    Direction::Right if index < 3 => self.focus(Target::Music(index + 1), controls),
+                    Direction::Left | Direction::Right => {}
+                    Direction::Up if self.music_panel => {
+                        self.music_panel = false;
+                        self.focus(Target::MusicNote, controls);
+                    }
+                    Direction::Up => self.focus(Target::Nav(2), controls),
+                    Direction::Down => {
+                        self.music_panel = false;
+                        self.focus(self.first_content(), controls);
+                    }
+                }
+                Some(())
+            }
+            Target::MusicNote => {
+                match direction {
+                    Direction::Right => self.focus(Target::Nav(2), controls),
+                    Direction::Down => self.focus(self.first_content(), controls),
+                    Direction::Left | Direction::Up => {}
+                }
+                Some(())
+            }
+            Target::Nav(2)
+                if self.page == Page::Home
+                    && matches!(direction, Direction::Left)
+                    && self.music_note_shown() =>
+            {
+                self.focus(Target::MusicNote, controls);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
     /// Opens Spotlight's row chooser in Settings.
     fn open_spotlight_rows(&mut self) {
         self.subpage = Some(Subpage::SpotlightRows);
@@ -2841,6 +2931,9 @@ impl State {
             return vec![];
         }
         if self.overlay.is_none() {
+            if self.page == Page::Home && self.music_direction(direction, controls).is_some() {
+                return vec![];
+            }
             if self.page == Page::Home
                 && let Target::App(id) = &self.focus
             {
@@ -2857,8 +2950,14 @@ impl State {
                             self.focus(Target::App(id), controls);
                         }
                         Direction::Up => {
-                            // Up reaches the gear (Luma settings) at the top right.
-                            self.focus(Target::Nav(2), controls)
+                            // Up reaches the music controls under the weather, or the gear
+                            // (Luma settings) at the top right.
+                            let target = if self.music_line_shown() && self.ambient.is_none() {
+                                Target::Music(1)
+                            } else {
+                                Target::Nav(2)
+                            };
+                            self.focus(target, controls)
                         }
                         Direction::Down => {
                             let x = controls
@@ -4060,6 +4159,19 @@ impl State {
                 self.pressed = None;
             }
             Target::TvSettings => return vec![Effect::Launch("com.palm.app.settings".into())],
+            Target::Music(0) => self.music_request = Some(false),
+            Target::Music(1) => self.music_paused = !self.music_paused,
+            Target::Music(2) => self.music_request = Some(true),
+            Target::Music(_) => {
+                self.music_panel = false;
+                self.open(2);
+                self.section = HOME_SECTION;
+                self.focus = Target::Setting(MUSIC_ROW);
+            }
+            Target::MusicNote => {
+                self.music_panel = true;
+                self.focus = Target::Music(1);
+            }
             Target::DrawerTab(2) => {
                 self.open(2);
                 self.section = DRAWER_SECTION;
@@ -4400,7 +4512,32 @@ impl State {
                     GLASS_CLOCK_ROW => self.preferences.glass_clock = !self.preferences.glass_clock,
                     TILE_LIFT_ROW => self.preferences.tile_lift = !self.preferences.tile_lift,
                     DIM_OTHERS_ROW => self.preferences.dim_others = !self.preferences.dim_others,
-                    MUSIC_ROW => self.preferences.music = !self.preferences.music,
+                    MUSIC_ROW => {
+                        self.preferences.music = !self.preferences.music;
+                        self.music_paused = false;
+                    }
+                    MUSIC_WHEN_ROW => {
+                        self.preferences.music_when = self.preferences.music_when.next()
+                    }
+                    MUSIC_LEVEL_ROW => {
+                        // 25 %, 50 %, 75 %, 100 %, round again.
+                        let level = self.preferences.music_level;
+                        self.preferences.music_level = if level >= 0.99 {
+                            0.25
+                        } else {
+                            ((level * 4.).round() + 1.) / 4.
+                        };
+                    }
+                    MUSIC_DISPLAY_ROW => {
+                        self.preferences.music_display = match self.preferences.music_display {
+                            crate::model::MusicDisplay::NowPlaying => {
+                                crate::model::MusicDisplay::Note
+                            }
+                            crate::model::MusicDisplay::Note => {
+                                crate::model::MusicDisplay::NowPlaying
+                            }
+                        }
+                    }
                     MORE_APPS_ROW => {
                         self.preferences.more_apps_hint = self.preferences.more_apps_hint.next()
                     }
@@ -4960,6 +5097,12 @@ impl State {
         self.pointer = false;
         self.dirty = true;
         if self.moving.take().is_some() {
+            return vec![];
+        }
+        // The note's music controls close back to the note.
+        if self.music_panel {
+            self.music_panel = false;
+            self.focus = Target::MusicNote;
             return vec![];
         }
         if let Some(overlay) = self.overlay.take() {

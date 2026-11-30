@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -39,8 +39,12 @@ struct Shared {
     gain: AtomicU32,
     /// The worker stops when this is set.
     stop: AtomicBool,
-    /// The track playing, for the screen.
-    playing: Mutex<Option<Track>>,
+    /// Where each decoded track starts, in samples played since the stream opened.
+    starts: Mutex<VecDeque<(u64, Track)>>,
+    /// Samples played since the stream opened (silence not counted).
+    played: AtomicU64,
+    /// Tracks to play next, in order, dropping what is decoded: Skip and Back.
+    jump: Mutex<Option<Vec<Track>>>,
     /// Why music can't play, if it can't.
     problem: Mutex<Option<String>>,
 }
@@ -79,7 +83,13 @@ impl AudioCallback for Player {
             // A gentle curve, so the fade sounds even.
             let level = gain * gain;
             for sample in frame {
-                *sample = samples.pop_front().unwrap_or(0.) * level;
+                *sample = match samples.pop_front() {
+                    Some(value) => {
+                        self.0.played.fetch_add(1, Ordering::Relaxed);
+                        value * level
+                    }
+                    None => 0.,
+                };
             }
         }
         self.0.gain.store(gain.to_bits(), Ordering::Relaxed);
@@ -92,6 +102,18 @@ pub struct Music {
     device: Option<AudioDevice<Player>>,
     shared: Option<Arc<Shared>>,
     silent_since: Option<Instant>,
+    /// Tracks heard, oldest first, for Back.
+    history: Vec<Track>,
+}
+
+/// What plays now, for the screen.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: String,
+    /// Seconds into the track, and its length (0 when unknown).
+    pub position: u32,
+    pub duration: u32,
 }
 
 impl Music {
@@ -161,11 +183,74 @@ impl Music {
         }
     }
 
-    /// The track playing, if any.
-    pub fn playing(&self) -> Option<Track> {
-        self.shared
-            .as_ref()
-            .and_then(|shared| shared.playing.lock().ok()?.clone())
+    /// The track playing and how far in, if any.
+    pub fn now_playing(&mut self) -> Option<NowPlaying> {
+        let shared = self.shared.as_ref()?;
+        let played = shared.played.load(Ordering::Relaxed);
+        let mut starts = shared.starts.lock().ok()?;
+        // Tracks that have finished go to the history.
+        while starts.len() > 1 && starts[1].0 <= played {
+            if let Some((_, track)) = starts.pop_front() {
+                self.history.push(track);
+            }
+        }
+        if self.history.len() > 50 {
+            self.history.remove(0);
+        }
+        let (start, track) = starts.front().filter(|(start, _)| *start <= played)?;
+        Some(NowPlaying {
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            position: ((played - start) / 2 / RATE as u64) as u32,
+            duration: (track.duration / 1000) as u32,
+        })
+    }
+
+    /// The next track now.
+    pub fn skip(&mut self) {
+        let Some(shared) = &self.shared else {
+            return;
+        };
+        let upcoming = self.upcoming(shared);
+        // The track decoding ahead (if it isn't the one playing) goes next.
+        if let Ok(mut jump) = shared.jump.lock() {
+            *jump = Some(upcoming.into_iter().skip(1).collect());
+        }
+    }
+
+    /// Back: the start of this track, or the one before when just begun.
+    pub fn back(&mut self) {
+        let Some(shared) = self.shared.clone() else {
+            return;
+        };
+        let position = self.now_playing().map_or(0, |now| now.position);
+        let mut next = self.upcoming(&shared);
+        if position < 3
+            && let Some(previous) = self.history.pop()
+        {
+            next.insert(0, previous);
+        }
+        if let Ok(mut jump) = shared.jump.lock() {
+            *jump = Some(next);
+        }
+    }
+
+    /// The track playing and those already decoded after it, in order.
+    fn upcoming(&self, shared: &Shared) -> Vec<Track> {
+        let played = shared.played.load(Ordering::Relaxed);
+        let starts = shared
+            .starts
+            .lock()
+            .map(|starts| starts.clone())
+            .unwrap_or_default();
+        let mut tracks: Vec<Track> = Vec::new();
+        for (index, (_, track)) in starts.iter().enumerate() {
+            let playing_or_later = starts.get(index + 1).is_none_or(|(next, _)| *next > played);
+            if playing_or_later {
+                tracks.push(track.clone());
+            }
+        }
+        tracks
     }
 
     /// Why music can't play, if it can't.
@@ -189,6 +274,18 @@ fn play(shared: &Shared, preferences: &Path) {
     let mut queue: VecDeque<Track> = VecDeque::new();
     let mut failures = 0;
     while !shared.stop.load(Ordering::Relaxed) {
+        // Skip or Back: drop what is decoded and play these first.
+        if let Some(first) = shared.jump.lock().ok().and_then(|mut jump| jump.take()) {
+            if let Ok(mut samples) = shared.samples.lock() {
+                samples.clear();
+            }
+            if let Ok(mut starts) = shared.starts.lock() {
+                starts.clear();
+            }
+            for track in first.into_iter().rev() {
+                queue.push_front(track);
+            }
+        }
         if queue.is_empty() {
             match plex.random_tracks() {
                 Ok(tracks) => queue.extend(tracks),
@@ -302,8 +399,9 @@ fn decode(shared: &Shared, bytes: Vec<u8>, track: &Track) -> Result<(), String> 
         .map_err(|error| format!("unsupported audio: {error}"))?;
     let mut resampler = Resampler::default();
     let mut announced = false;
+    let jumping = || shared.jump.lock().is_ok_and(|jump| jump.is_some());
     loop {
-        if shared.stop.load(Ordering::Relaxed) {
+        if shared.stop.load(Ordering::Relaxed) || jumping() {
             return Ok(());
         }
         let packet = match format.next_packet() {
@@ -337,16 +435,20 @@ fn decode(shared: &Shared, bytes: Vec<u8>, track: &Track) -> Result<(), String> 
             if queued < AHEAD {
                 break;
             }
-            if shared.stop.load(Ordering::Relaxed) {
+            if shared.stop.load(Ordering::Relaxed) || jumping() {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        if !announced {
-            *shared.playing.lock().unwrap() = Some(track.clone());
-            announced = true;
-        }
         if let Ok(mut samples) = shared.samples.lock() {
+            if !announced {
+                // The track starts after everything already waiting to be played.
+                let start = shared.played.load(Ordering::Relaxed) + samples.len() as u64;
+                if let Ok(mut starts) = shared.starts.lock() {
+                    starts.push_back((start, track.clone()));
+                }
+                announced = true;
+            }
             samples.extend(ready);
         }
     }
@@ -406,6 +508,54 @@ mod tests {
         assert_eq!(
             Resampler::default().convert(&[0.5, -0.5], 48_000),
             [0.5, -0.5]
+        );
+    }
+
+    fn track(name: &str) -> Track {
+        Track {
+            title: name.into(),
+            artist: String::new(),
+            part: format!("/library/parts/{name}"),
+            duration: 200_000,
+        }
+    }
+
+    #[test]
+    fn skip_and_back_pick_the_right_tracks() {
+        let shared = Arc::new(Shared::default());
+        let second = RATE as u64 * 2;
+        // "a" played already; "b" plays (10 s in); "c" is decoded ahead.
+        shared.starts.lock().unwrap().extend([
+            (0, track("a")),
+            (second * 100, track("b")),
+            (second * 300, track("c")),
+        ]);
+        shared.played.store(second * 110, Ordering::Relaxed);
+        let mut music = Music {
+            shared: Some(shared.clone()),
+            ..Default::default()
+        };
+        let now = music.now_playing().unwrap();
+        assert_eq!(
+            (now.title.as_str(), now.position, now.duration),
+            ("b", 10, 200)
+        );
+        assert_eq!(music.history, [track("a")]);
+        // Next: "c" goes on from its start (it was decoded ahead).
+        music.skip();
+        assert_eq!(shared.jump.lock().unwrap().take(), Some(vec![track("c")]));
+        // Back, 10 s in: "b" again from the start, then "c".
+        music.back();
+        assert_eq!(
+            shared.jump.lock().unwrap().take(),
+            Some(vec![track("b"), track("c")])
+        );
+        // Back, just begun: the track before.
+        shared.played.store(second * 101, Ordering::Relaxed);
+        music.back();
+        assert_eq!(
+            shared.jump.lock().unwrap().take(),
+            Some(vec![track("a"), track("b"), track("c")])
         );
     }
 

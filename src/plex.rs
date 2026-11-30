@@ -1034,6 +1034,8 @@ pub struct Track {
     pub artist: String,
     /// The file on the server ("/library/parts/123/456/file.flac").
     pub part: String,
+    /// Its length in milliseconds (0 when unknown).
+    pub duration: u64,
 }
 
 fn track(value: &Value) -> Option<Track> {
@@ -1050,6 +1052,7 @@ fn track(value: &Value) -> Option<Track> {
             .unwrap_or_default()
             .to_owned(),
         part: part.to_owned(),
+        duration: value["duration"].as_u64().unwrap_or(0),
     })
 }
 

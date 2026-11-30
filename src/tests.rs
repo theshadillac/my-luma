@@ -5874,6 +5874,83 @@ fn discover_titles_on_the_users_server_open_in_plxnative() {
 }
 
 #[test]
+fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
+    use crate::model::{MusicDisplay, MusicWhen};
+    let mut state = ready();
+    state.preferences.glass_clock = true;
+    state.preferences.music = true;
+    state.music = Some(crate::music::NowPlaying {
+        title: "Kerala".into(),
+        artist: "Bonobo".into(),
+        position: 69,
+        duration: 239,
+    });
+    state.focus = state.first_content();
+    // Up from the favourites lands on play/pause.
+    let c = controls(&state);
+    state.direction(Direction::Up, &c);
+    assert_eq!(state.focus, Target::Music(1));
+    let draws = scene(&state).draw;
+    let shown = |value: &str| {
+        draws
+            .iter()
+            .any(|draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == value))
+    };
+    assert!(shown("Kerala") && shown("Bonobo") && shown("1:09 / 3:59"));
+    // OK pauses (and plays again); Right then OK skips; Left twice then OK goes back.
+    assert!(state.activate().is_empty());
+    assert!(state.music_paused && !state.music_audible());
+    state.activate();
+    assert!(state.music_audible());
+    let c = controls(&state);
+    state.direction(Direction::Right, &c);
+    state.activate();
+    assert_eq!(state.music_request.take(), Some(true));
+    let c = controls(&state);
+    state.direction(Direction::Left, &c);
+    let c = controls(&state);
+    state.direction(Direction::Left, &c);
+    state.activate();
+    assert_eq!(state.music_request.take(), Some(false));
+    // Home only: silent in ambient.
+    state.preferences.music_when = MusicWhen::Home;
+    state.ambient = Some(std::time::Instant::now());
+    assert!(!state.music_audible());
+    state.ambient = None;
+    // Down returns to the favourites.
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    assert_eq!(state.focus, state.first_content());
+    // Note only: Left from the gear reaches the note, OK opens the controls, Back closes.
+    state.preferences.music_display = MusicDisplay::Note;
+    state.focus = Target::Nav(2);
+    let c = controls(&state);
+    state.direction(Direction::Left, &c);
+    assert_eq!(state.focus, Target::MusicNote);
+    state.activate();
+    assert!(state.music_panel);
+    assert_eq!(state.focus, Target::Music(1));
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|c| c.target == Target::Music(2))
+    );
+    state.back();
+    assert!(!state.music_panel);
+    assert_eq!(state.focus, Target::MusicNote);
+    // The gear in the controls opens the music settings.
+    state.music_panel = true;
+    state.focus = Target::Music(3);
+    state.activate();
+    assert_eq!(state.page, crate::state::Page::Settings);
+    assert_eq!(state.focus, Target::Setting(crate::state::MUSIC_ROW));
+    assert!(
+        crate::state::section_rows(crate::state::HOME_SECTION, &state.preferences)
+            .contains(&crate::state::MUSIC_LEVEL_ROW)
+    );
+}
+
+#[test]
 fn the_drawer_can_open_on_spotlight() {
     let mut state = ready();
     state.preferences.spotlight = true;

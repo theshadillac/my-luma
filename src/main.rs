@@ -1087,7 +1087,6 @@ fn run() -> Result<(), String> {
     let mut foreground = platform::ForegroundCheck::default();
     let mut feedback = feedback::Feedback::default();
     let mut music = music::Music::default();
-    let mut music_shown: Option<(String, String)> = None;
     let mut music_problem: Option<String> = None;
     let mut focused = !start_hidden;
     let mut pointer_motion = PointerMotion::default();
@@ -1120,9 +1119,13 @@ fn run() -> Result<(), String> {
     let mut power_clock = platform::PowerClock::new(std::time::SystemTime::now(), Instant::now());
     let powered_on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let powering_off = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Whether Lume is still the app in front. An overlay (a volume panel) takes the remote's
+    // focus without replacing it, so the music shouldn't stop for one.
+    let lume_in_front = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
     if options.webos_home {
         watch_power(powered_on.clone(), powering_off.clone());
+        watch_foreground(lume_in_front.clone());
     }
     let mut woke: Option<Instant> = None;
     let mut wallpapers_scanned = false;
@@ -1964,26 +1967,32 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
             feedback.sync(state.preferences.ui_sounds, focused && visible);
+            match state.music_request.take() {
+                Some(true) => music.skip(),
+                Some(false) => music.back(),
+                None => {}
+            }
             music.sync(
                 &sdl,
                 preferences_path
                     .parent()
                     .unwrap_or(std::path::Path::new(".")),
                 state.preferences.music,
-                focused && visible,
+                visible
+                    && (focused || lume_in_front.load(std::sync::atomic::Ordering::Relaxed))
+                    && !state.launching
+                    && state.music_audible(),
                 state.preferences.music_level,
             );
-            // Until the now-playing controls arrive, a new track is announced briefly.
-            let now_playing = music.playing().map(|track| (track.title, track.artist));
-            if state.preferences.music && now_playing.is_some() && now_playing != music_shown {
-                if let Some((title, artist)) = &now_playing {
-                    state.notify(if artist.is_empty() {
-                        format!("♪ {title}")
-                    } else {
-                        format!("♪ {title} · {artist}")
-                    });
-                }
-                music_shown = now_playing;
+            // What plays now, for the controls (redrawn as the seconds tick).
+            let now_playing = if state.preferences.music {
+                music.now_playing()
+            } else {
+                None
+            };
+            if now_playing != state.music {
+                state.music = now_playing;
+                state.dirty = true;
             }
             let problem = music.problem();
             if state.preferences.music
@@ -2446,6 +2455,46 @@ fn hit(
 ) -> Option<Target> {
     let (x, y) = pointer_position(window, x, y)?;
     state.hit_test(controls, x, y)
+}
+
+/// Keeps `front` saying whether Lume is the app in front (overlays don't count).
+#[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+fn watch_foreground(front: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let uri = "luna://com.webos.applicationManager/getForegroundAppInfo";
+    let payload = serde_json::json!({"subscribe": true});
+    let on_message = |front: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        move |reply: serde_json::Value| {
+            if let Some(id) = reply["appId"].as_str() {
+                let ours = id == platform::APP_ID
+                    || id == platform::LEGACY_APP_ID
+                    || id == platform::home_id();
+                if front.swap(ours, std::sync::atomic::Ordering::Relaxed) != ours {
+                    eprintln!("Luma foreground: {id}");
+                }
+            }
+        }
+    };
+    if luna::subscribe(
+        None,
+        uri,
+        &payload,
+        Duration::from_secs(5),
+        on_message(front.clone()),
+    )
+    .is_err()
+    {
+        match luna::subscribe_as_app(
+            platform::home_id(),
+            uri,
+            &payload,
+            Duration::from_secs(5),
+            on_message(front),
+            |_| eprintln!("Luma foreground: subscription ended"),
+        ) {
+            Ok(subscription) => std::mem::forget(subscription),
+            Err(error) => eprintln!("Luma foreground: {error}"),
+        }
+    }
 }
 
 /// Sets `flag` each time the TV comes back on from standby (tvpower's state returns to

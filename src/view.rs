@@ -917,6 +917,39 @@ fn header(
     );
     out.control(Target::Nav(2), gear, false);
     // TV settings and Inputs now live in the quick settings panel behind the gear.
+    // Music display Note only: a note beside the gear, dim while paused; choosing it drops the
+    // music controls down beneath it.
+    if state.music_note_shown() && state.ambient.is_none() {
+        let note = Rect::new(gear.x - button_size - 14., y, button_size, button_size);
+        let focused = (state.focus == Target::MusicNote || state.music_panel) && !state.pointer;
+        let hovered = state.pointer && state.hover == Some(Target::MusicNote);
+        out.pill(note, focused || hovered, false);
+        let ink = if focused || hovered {
+            c(0x2c2c2c, 1.)
+        } else if state.music_paused || state.music.is_none() {
+            c(0xeeeeee, 0.45)
+        } else {
+            c(0xffffff, 0.95)
+        };
+        out.icon(
+            assets,
+            "music-note",
+            Rect::new(note.x + 17., note.y + 17., 26., 26.),
+            ink,
+        );
+        out.control(Target::MusicNote, note, false);
+        if state.music_panel {
+            music_line(
+                out,
+                state,
+                assets,
+                1836. - FORECAST_WIDTH - 22.,
+                note.y + note.h + 36.,
+                1.,
+                true,
+            );
+        }
+    }
 }
 
 fn inputs_button(out: &mut Scene, assets: &Assets, language: Language, rect: Rect, lit: bool) {
@@ -1711,6 +1744,13 @@ fn glass_clock(
     } else {
         0.
     };
+    // The now-playing line sits under the weather, as part of the block.
+    let music_height = if state.music_line_shown() {
+        MUSIC_HEIGHT + 30.
+    } else {
+        0.
+    };
+    let forecast_height = forecast_height + music_height;
     let room = (bottom - top - date_height - forecast_height).max(80.);
     // The digits' line box is about 1.02 × the size; cap at 330 px. Clock size scales that,
     // and without tabs a larger clock may rise toward the top edge, never into the favourites.
@@ -1908,6 +1948,7 @@ fn glass_clock(
         ),
     }
     y += clock_height;
+    let mut below = y + 22.;
     if let Some(days) = days {
         forecast_row(
             out,
@@ -1918,6 +1959,146 @@ fn glass_clock(
             y + 22.,
             opacity,
         );
+        below += FORECAST_HEIGHT + 22.;
+    }
+    if music_height > 0. {
+        // Ambient shows it dimmer, and only Home's can be chosen.
+        let ambient = stops.is_some();
+        music_line(
+            out,
+            state,
+            assets,
+            place(FORECAST_WIDTH),
+            below + 8.,
+            if ambient { opacity * 0.7 } else { opacity },
+            !ambient,
+        );
+    }
+}
+
+/// The now-playing line's height, without its panel's margins.
+const MUSIC_HEIGHT: f32 = 80.;
+
+/// "Title … Artist" over a hairline that fills as the track plays, then back, play or pause,
+/// next and music settings with the time on the right. With `interactive`, the buttons can be
+/// chosen.
+fn music_line(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    x: f32,
+    y: f32,
+    opacity: f32,
+    interactive: bool,
+) {
+    let width = FORECAST_WIDTH;
+    out.shape(
+        Rect::new(x - 22., y - 14., width + 44., MUSIC_HEIGHT + 24.),
+        30.,
+        c(0x14171d, 0.42 * opacity.min(1.)),
+    );
+    let language = state.preferences.language;
+    let shaded = |out: &mut Scene, value: &str, rect: Rect, style: TextStyle, alpha: f32| {
+        out.text(
+            value,
+            Rect::new(rect.x, rect.y + 2., rect.w, rect.h),
+            style,
+            c(0x000000, 0.4 * opacity.min(1.)),
+            false,
+        );
+        out.text(value, rect, style, c(0xffffff, alpha * opacity), false);
+    };
+    let title_style = text(19., 600, 0.);
+    let artist_style = text(19., 500, 0.);
+    match &state.music {
+        Some(now) => {
+            let artist = ellipsize(assets, &now.artist, artist_style, width * 0.42);
+            let artist_width = assets.width(&artist, artist_style);
+            let title = ellipsize(assets, &now.title, title_style, width - artist_width - 24.);
+            shaded(out, &title, Rect::new(x, y, width, 26.), title_style, 0.95);
+            shaded(
+                out,
+                &artist,
+                Rect::new(x + width - artist_width, y, artist_width + 2., 26.),
+                artist_style,
+                0.7,
+            );
+        }
+        None => shaded(
+            out,
+            language.t("musicStarting"),
+            Rect::new(x, y, width, 26.),
+            artist_style,
+            0.7,
+        ),
+    }
+    // The hairline, filled as far as the track has played.
+    let line = Rect::new(x, y + 36., width, 2.);
+    out.shape(line, 1., c(0xffffff, 0.22 * opacity));
+    if let Some(now) = &state.music
+        && now.duration > 0
+    {
+        let played = (now.position as f32 / now.duration as f32).min(1.);
+        out.shape(
+            Rect::new(x, line.y, width * played, 2.),
+            1.,
+            c(0xffffff, 0.85 * opacity),
+        );
+        let time = |seconds: u32| format!("{}:{:02}", seconds / 60, seconds % 60);
+        let style = text(17., 500, 0.);
+        let label = format!("{} / {}", time(now.position), time(now.duration));
+        let label_width = assets.width(&label, style);
+        shaded(
+            out,
+            &label,
+            Rect::new(x + width - label_width, y + 52., label_width + 2., 24.),
+            style,
+            0.6,
+        );
+    }
+    // Back, play or pause, next, settings.
+    let icons = [
+        "music-back",
+        if state.music_paused {
+            "music-play"
+        } else {
+            "music-pause"
+        },
+        "music-next",
+        "gear",
+    ];
+    for (index, icon) in icons.iter().enumerate() {
+        let button = Rect::new(
+            x - 6. + index as f32 * 46. + if index == 3 { 10. } else { 0. },
+            y + 44.,
+            40.,
+            40.,
+        );
+        let focused = interactive && state.focus == Target::Music(index) && !state.pointer;
+        let hovered = interactive && state.pointer && state.hover == Some(Target::Music(index));
+        if focused || hovered {
+            out.pill(button, true, false);
+        }
+        let ink = if focused || hovered {
+            c(0x2c2c2c, 1.)
+        } else {
+            c(0xffffff, 0.85 * opacity)
+        };
+        let size = if index == 3 { 20. } else { 18. };
+        out.icon(
+            assets,
+            icon,
+            Rect::new(
+                button.x + (button.w - size) / 2.,
+                button.y + (button.h - size) / 2.,
+                size,
+                size,
+            ),
+            ink,
+        );
+        if interactive {
+            out.control(Target::Music(index), button, false);
+        }
     }
 }
 
@@ -4182,6 +4363,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             None => label.to_owned(),
         }
     };
+    let music_level_value = format!("{} %", (state.preferences.music_level * 100.).round());
     let ambient_value = match state.preferences.ambient_minutes {
         0 => language.t("stateOff").to_owned(),
         minutes => language.format("minutesShort", &[("minutes", &minutes.to_string())]),
@@ -4236,6 +4418,30 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     } else {
                         language.t("stateOff")
                     }),
+                    false,
+                ),
+                (
+                    crate::state::MUSIC_WHEN_ROW,
+                    "musicWhen",
+                    "clock",
+                    Some(language.t(state.preferences.music_when.label_key())),
+                    false,
+                ),
+                (
+                    crate::state::MUSIC_LEVEL_ROW,
+                    "musicLevel",
+                    "volume",
+                    Some(&music_level_value),
+                    false,
+                ),
+                (
+                    crate::state::MUSIC_DISPLAY_ROW,
+                    "musicDisplay",
+                    "music-note",
+                    Some(language.t(match state.preferences.music_display {
+                        crate::model::MusicDisplay::NowPlaying => "musicNowPlaying",
+                        crate::model::MusicDisplay::Note => "musicNoteOnly",
+                    })),
                     false,
                 ),
                 (
