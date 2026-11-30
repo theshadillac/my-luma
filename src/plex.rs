@@ -339,6 +339,73 @@ impl Client {
         Ok(tracks)
     }
 
+    /// The user's music playlists (smart ones too): key, title and how many songs.
+    pub fn playlists(&mut self) -> Result<Vec<Playlist>, String> {
+        let (server, token) = self
+            .connection()
+            .ok_or("Add your Plex token on the phone page first")?;
+        let list = self.get_json_sized(&server, &token, "/playlists?playlistType=audio", 0, 200)?;
+        Ok(list["MediaContainer"]["Metadata"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| {
+                let key = value["ratingKey"].as_str()?;
+                (!key.is_empty() && key.len() < 20 && key.chars().all(|c| c.is_ascii_digit())).then(
+                    || Playlist {
+                        key: key.to_owned(),
+                        title: value["title"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(120)
+                            .collect(),
+                        count: value["leafCount"].as_u64().unwrap_or(0),
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// A shuffled run of one playlist's songs. A long playlist gives a stretch starting at a
+    /// random song, so every part of it gets its turn.
+    pub fn playlist_tracks(&mut self, key: &str, seed: u64) -> Result<Vec<Track>, String> {
+        const RUN: u64 = 300;
+        if key.is_empty() || !key.chars().all(|c| c.is_ascii_digit()) {
+            return Err("That playlist can't be played".into());
+        }
+        let (server, token) = self
+            .connection()
+            .ok_or("Add your Plex token on the phone page first")?;
+        let about = self.get_json(&server, &token, &format!("/playlists/{key}"))?;
+        let count = about["MediaContainer"]["Metadata"][0]["leafCount"]
+            .as_u64()
+            .unwrap_or(0);
+        let start = if count > RUN {
+            seed % (count - RUN + 1)
+        } else {
+            0
+        };
+        let list = self.get_json_sized(
+            &server,
+            &token,
+            &format!("/playlists/{key}/items"),
+            start,
+            RUN as usize,
+        )?;
+        let mut tracks: Vec<Track> = list["MediaContainer"]["Metadata"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(track)
+            .collect();
+        if tracks.is_empty() {
+            return Err("The playlist has no songs Lume can play".into());
+        }
+        shuffle(&mut tracks, seed);
+        Ok(tracks)
+    }
+
     /// Spotlight's rows, with the posters already saved; `fill_posters` fetches the rest.
     /// Rows in `hidden` are listed in `available` but not fetched.
     pub fn rows(&mut self, posters: &Path, hidden: &[String]) -> Result<Vec<Row>, String> {
@@ -835,6 +902,18 @@ impl Client {
     }
 
     fn get_json(&self, server: &str, token: &str, path: &str) -> Result<Value, String> {
+        self.get_json_sized(server, token, path, 0, ROW_LIMIT)
+    }
+
+    /// Like `get_json`, asking for up to `size` items from item `start` on.
+    fn get_json_sized(
+        &self,
+        server: &str,
+        token: &str,
+        path: &str,
+        start: u64,
+        size: usize,
+    ) -> Result<Value, String> {
         let unreachable = |error: ureq::Error| match error {
             ureq::Error::StatusCode(401) => "Plex didn't accept the token".to_string(),
             _ => "Lume couldn't reach Plex".to_string(),
@@ -845,8 +924,8 @@ impl Client {
             let response = self
                 .agent
                 .get(&url)
-                .query("X-Plex-Container-Start", "0")
-                .query("X-Plex-Container-Size", ROW_LIMIT.to_string())
+                .query("X-Plex-Container-Start", start.to_string())
+                .query("X-Plex-Container-Size", size.to_string())
                 .header("Accept", "application/json")
                 .header("X-Plex-Token", token)
                 .header("X-Plex-Product", "Lume")
@@ -1027,8 +1106,28 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows
 }
 
-/// One track of the user's music, and where its file is on their server.
+/// One of the user's music playlists.
 #[derive(Clone, Debug, PartialEq)]
+pub struct Playlist {
+    pub key: String,
+    pub title: String,
+    pub count: u64,
+}
+
+/// Fisher-Yates with a small xorshift generator.
+pub fn shuffle<T>(items: &mut [T], seed: u64) {
+    let mut state = seed | 1;
+    for index in (1..items.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        items.swap(index, (state % (index as u64 + 1)) as usize);
+    }
+}
+
+/// One track of the user's music, and where its file is on their server. A radio song has no
+/// file; `station` names the station instead.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
     pub title: String,
     pub artist: String,
@@ -1036,6 +1135,8 @@ pub struct Track {
     pub part: String,
     /// Its length in milliseconds (0 when unknown).
     pub duration: u64,
+    /// The radio station playing it, for internet radio.
+    pub station: String,
 }
 
 fn track(value: &Value) -> Option<Track> {
@@ -1053,6 +1154,7 @@ fn track(value: &Value) -> Option<Track> {
             .to_owned(),
         part: part.to_owned(),
         duration: value["duration"].as_u64().unwrap_or(0),
+        station: String::new(),
     })
 }
 

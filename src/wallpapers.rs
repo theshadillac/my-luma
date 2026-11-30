@@ -113,6 +113,8 @@ pub enum Event {
     SpotlightRows(Vec<(String, String)>),
     /// A card's showcase details: its key, its description if fetched, its art if saved.
     SpotlightDetails(String, Option<String>, Option<PathBuf>),
+    /// The user's Plex music playlists, for the music source chooser (or why not).
+    MusicPlaylists(Result<Vec<crate::plex::Playlist>, String>),
 }
 
 enum Command {
@@ -133,6 +135,8 @@ enum Command {
     Spotlight(Vec<String>),
     /// Fetch one card's showcase details: key, art path, whether its description is needed.
     SpotlightDetails(String, Option<String>, bool),
+    /// List the user's Plex music playlists.
+    MusicPlaylists,
 }
 
 pub struct Service {
@@ -227,6 +231,11 @@ impl Service {
         let _ = self
             .wake
             .send(Command::SpotlightDetails(key, art_path, need_summary));
+    }
+
+    /// Lists the user's Plex music playlists; answered by `Event::MusicPlaylists`.
+    pub fn music_playlists(&self) {
+        let _ = self.wake.send(Command::MusicPlaylists);
     }
 
     /// Whether an Unsplash access key is saved on the TV (Discover is offered).
@@ -767,6 +776,7 @@ fn worker(
                 .send(Event::SpotlightDetails(key, summary, art))
                 .is_ok()
         }
+        Command::MusicPlaylists => sender.send(Event::MusicPlaylists(plex.playlists())).is_ok(),
         Command::Wake => {
             import();
             true

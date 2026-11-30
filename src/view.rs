@@ -2056,6 +2056,22 @@ fn music_line(
             0.6,
         );
     }
+    // A radio song has no length: the station shows where the time would.
+    if let Some(now) = &state.music
+        && now.duration == 0
+        && !now.station.is_empty()
+    {
+        let style = text(17., 500, 0.);
+        let label = ellipsize(assets, &now.station, style, width * 0.5);
+        let label_width = assets.width(&label, style);
+        shaded(
+            out,
+            &label,
+            Rect::new(x + width - label_width, y + 52., label_width + 2., 24.),
+            style,
+            0.6,
+        );
+    }
     // Back, play or pause, next, settings.
     let icons = [
         "music-back",
@@ -3997,6 +4013,7 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::Clock) => language.t("clock"),
                 Some(Subpage::QuickPanel) => language.t("quickSettings"),
                 Some(Subpage::SpotlightRows) => language.t("spotlightRows"),
+                Some(Subpage::MusicSource) => language.t("musicSource"),
                 Some(Subpage::Language) => language.t("language"),
                 Some(Subpage::TextRendering) => language.t("textRendering"),
                 Some(Subpage::Collections) => language.t("collections"),
@@ -4194,15 +4211,25 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 }
                 rows
             }
+            Subpage::MusicSource => state
+                .music_sources()
+                .into_iter()
+                .map(|(source, title, description)| {
+                    let selected = source.as_ref() == Some(&state.preferences.music_source);
+                    (title, description, selected)
+                })
+                .collect(),
             _ => vec![],
         };
         let options: Vec<(&str, Option<&str>, bool)> = match subpage {
-            Subpage::Collections | Subpage::MoveCollection(_) => collection_rows
-                .iter()
-                .map(|(title, description, selected)| {
-                    (title.as_str(), Some(description.as_str()), *selected)
-                })
-                .collect(),
+            Subpage::Collections | Subpage::MoveCollection(_) | Subpage::MusicSource => {
+                collection_rows
+                    .iter()
+                    .map(|(title, description, selected)| {
+                        (title.as_str(), Some(description.as_str()), *selected)
+                    })
+                    .collect()
+            }
             Subpage::DateFormat => crate::model::DateFormat::ALL
                 .iter()
                 .map(|format| {
@@ -4363,6 +4390,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             None => label.to_owned(),
         }
     };
+    let music_source_value = state.music_source_label();
     let music_level_value = format!("{} %", (state.preferences.music_level * 100.).round());
     let ambient_value = match state.preferences.ambient_minutes {
         0 => language.t("stateOff").to_owned(),
@@ -4419,6 +4447,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                         language.t("stateOff")
                     }),
                     false,
+                ),
+                (
+                    crate::state::MUSIC_SOURCE_ROW,
+                    "musicSource",
+                    "music-note",
+                    Some(&music_source_value),
+                    true,
                 ),
                 (
                     crate::state::MUSIC_WHEN_ROW,

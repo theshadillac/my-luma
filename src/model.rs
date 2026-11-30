@@ -323,6 +323,49 @@ fn deserialize_music_when<'de, D: serde::Deserializer<'de>>(
     )
 }
 
+/// Where the background music comes from: the whole Plex library shuffled, one Plex playlist,
+/// or an internet radio station (`crate::music::STATIONS`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MusicSource {
+    #[default]
+    Library,
+    Playlist {
+        key: String,
+        title: String,
+    },
+    Radio {
+        id: String,
+    },
+}
+
+impl MusicSource {
+    /// Only sources Lume can play: a playlist's key is a Plex number, a station one it knows.
+    fn valid(self) -> Self {
+        match &self {
+            Self::Playlist { key, title }
+                if !key.is_empty()
+                    && key.len() < 20
+                    && key.chars().all(|c| c.is_ascii_digit())
+                    && title.len() < 200 =>
+            {
+                self
+            }
+            Self::Radio { id } if crate::music::station(id).is_some() => self,
+            _ => Self::Library,
+        }
+    }
+}
+
+fn deserialize_music_source<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<MusicSource, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<MusicSource>(value)
+        .unwrap_or_default()
+        .valid())
+}
+
 /// How the music shows on Home: a now-playing line under the weather, or a note by the gear.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -763,6 +806,9 @@ pub struct Preferences {
     /// How the music shows on Home.
     #[serde(deserialize_with = "deserialize_music_display")]
     pub music_display: MusicDisplay,
+    /// Where the music comes from.
+    #[serde(deserialize_with = "deserialize_music_source")]
+    pub music_source: MusicSource,
     /// Short synthesized navigation, select and Back sounds (off by default).
     pub ui_sounds: bool,
     /// UI sound volume (fork option).
@@ -852,6 +898,7 @@ impl Default for Preferences {
             music_level: 0.5,
             music_when: MusicWhen::Both,
             music_display: MusicDisplay::NowPlaying,
+            music_source: MusicSource::Library,
             spotlight_hidden: crate::plex::DEFAULT_HIDDEN.map(String::from).to_vec(),
             ui_sounds: false,
             ui_sound_level: UiSoundLevel::default(),

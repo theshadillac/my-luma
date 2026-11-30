@@ -5884,6 +5884,7 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
         artist: "Bonobo".into(),
         position: 69,
         duration: 239,
+        station: String::new(),
     });
     state.focus = state.first_content();
     // Up from the favourites lands on play/pause.
@@ -6059,4 +6060,87 @@ fn a_rotation_pass_shows_every_wallpaper_not_the_same_few() {
     }
     assert!(seen.len() >= ids.len() - 1, "a full pass, not the same few");
     assert_eq!(state.preferences.rotation_queue.len(), 1);
+}
+
+#[test]
+fn the_music_source_chooser_lists_playlists_and_stations() {
+    use crate::model::MusicSource;
+    let mut state = ready();
+    state.preferences.music = true;
+    state.open(2);
+    state.section = crate::state::HOME_SECTION;
+    assert!(
+        crate::state::section_rows(crate::state::HOME_SECTION, &state.preferences)
+            .contains(&crate::state::MUSIC_SOURCE_ROW)
+    );
+    state.focus = Target::Setting(crate::state::MUSIC_SOURCE_ROW);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(crate::state::Subpage::MusicSource));
+    assert_eq!(state.focus, Target::Choice(0));
+    // The playlists are asked for once; meanwhile a note stands in their place.
+    assert!(state.take_music_playlists());
+    assert!(!state.take_music_playlists());
+    let sources = state.music_sources();
+    assert_eq!(sources[0].0, Some(MusicSource::Library));
+    assert_eq!(sources[1].0, None);
+    assert_eq!(sources.len(), 2 + crate::music::STATIONS.len());
+    // OK on the note does nothing.
+    state.focus = Target::Choice(1);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(crate::state::Subpage::MusicSource));
+    state.music_playlists_loaded(Ok(vec![
+        crate::plex::Playlist {
+            key: "501".into(),
+            title: "Sunday Morning".into(),
+            count: 42,
+        },
+        crate::plex::Playlist {
+            key: "502".into(),
+            title: "Dinner".into(),
+            count: 18,
+        },
+    ]));
+    state.focus = Target::Choice(2);
+    let draws = scene(&state).draw;
+    assert!(draws.iter().any(
+        |draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "Plex playlist · 18 songs")
+    ));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.music_source,
+        MusicSource::Playlist {
+            key: "502".into(),
+            title: "Dinner".into()
+        }
+    );
+    assert_eq!(state.focus, Target::Setting(crate::state::MUSIC_SOURCE_ROW));
+    assert_eq!(state.music_source_label(), "Dinner");
+    // Opening again: the chosen playlist is focused and listed even before the list arrives.
+    state.activate();
+    assert_eq!(state.focus, Target::Choice(1));
+    assert_eq!(state.music_sources()[1].1, "Dinner");
+    // A station; on the radio, next and back change station.
+    let last = state.music_sources().len() - 1;
+    state.focus = Target::Choice(last);
+    state.activate();
+    let (id, ..) = crate::music::STATIONS[crate::music::STATIONS.len() - 1];
+    assert_eq!(
+        state.preferences.music_source,
+        MusicSource::Radio { id: id.into() }
+    );
+    state.focus = Target::Music(2);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.music_source,
+        MusicSource::Radio {
+            id: crate::music::STATIONS[0].0.into()
+        }
+    );
+    assert_eq!(state.music_request, None);
+    state.focus = Target::Music(0);
+    state.activate();
+    assert_eq!(
+        state.preferences.music_source,
+        MusicSource::Radio { id: id.into() }
+    );
 }

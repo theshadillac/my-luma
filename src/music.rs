@@ -1,12 +1,14 @@
-//! Background music: shuffled tracks from the user's Plex music library, played while Lume is
-//! on screen. A worker thread fetches and decodes; SDL's audio callback plays what it decoded,
-//! fading in when Lume shows and out the moment it doesn't.
-use crate::plex::Track;
+//! Background music: the user's Plex library shuffled, one of their Plex playlists, or an
+//! internet radio station, played while Lume is on screen. A worker thread fetches and
+//! decodes; SDL's audio callback plays what it decoded, fading in when Lume shows and out the
+//! moment it doesn't.
+use crate::{model::MusicSource, plex::Track};
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 use std::{
     collections::VecDeque,
     io::{Cursor, Read},
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, RecvTimeoutError, sync_channel},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -14,8 +16,12 @@ use std::{
     time::{Duration, Instant},
 };
 use symphonia::core::{
-    audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream,
-    meta::MetadataOptions, probe::Hint,
+    audio::SampleBuffer,
+    codecs::DecoderOptions,
+    formats::FormatOptions,
+    io::{MediaSource, MediaSourceStream, ReadOnlySource},
+    meta::MetadataOptions,
+    probe::Hint,
 };
 
 /// Everything plays at this rate, in stereo.
@@ -28,6 +34,57 @@ const FADE_SECONDS: f32 = 0.6;
 const FILE_LIMIT: u64 = 200 * 1024 * 1024;
 /// After fading out, the stream is paused once it has been silent this long.
 const PAUSE_AFTER: Duration = Duration::from_secs(2);
+
+/// After this long faded out, a radio stream lets go; it starts live again when heard.
+const RADIO_IDLE: Duration = Duration::from_secs(5);
+/// A radio stream that sends nothing for this long is opened again.
+const RADIO_STALL: Duration = Duration::from_secs(15);
+
+/// Internet radio stations: id, name and style. All are SomaFM's listener-supported,
+/// ad-free 128k MP3 streams.
+pub const STATIONS: [(&str, &str, &str); 10] = [
+    ("groovesalad", "Groove Salad", "Ambient and downtempo"),
+    ("dronezone", "Drone Zone", "Atmospheric ambient"),
+    ("lush", "Lush", "Mellow vocals"),
+    ("secretagent", "Secret Agent", "Spy lounge"),
+    ("deepspaceone", "Deep Space One", "Deep ambient"),
+    ("sonicuniverse", "Sonic Universe", "Modern jazz"),
+    ("seventies", "Left Coast 70s", "70s rock"),
+    ("u80s", "Underground 80s", "80s new wave"),
+    ("bootliquor", "Boot Liquor", "Americana"),
+    ("christmas", "Christmas Lounge", "Holiday chill"),
+];
+
+/// A station's name and style, if Lume knows it.
+pub fn station(id: &str) -> Option<(&'static str, &'static str)> {
+    STATIONS
+        .iter()
+        .find(|(known, _, _)| *known == id)
+        .map(|(_, name, style)| (*name, *style))
+}
+
+/// The station after (or before) this one, round the list.
+pub fn next_station(id: &str, forward: bool) -> &'static str {
+    let at = STATIONS
+        .iter()
+        .position(|(known, _, _)| *known == id)
+        .unwrap_or(0);
+    let count = STATIONS.len();
+    STATIONS[if forward {
+        (at + 1) % count
+    } else {
+        (at + count - 1) % count
+    }]
+    .0
+}
+
+fn stream_url(id: &str) -> String {
+    // A stand-in stream for the desktop preview's tests.
+    if let Ok(url) = std::env::var("LUMA_RADIO_URL") {
+        return url.replace("{id}", id);
+    }
+    format!("https://ice2.somafm.com/{id}-128-mp3")
+}
 
 /// What the worker and the audio callback share.
 #[derive(Default)]
@@ -47,6 +104,8 @@ struct Shared {
     jump: Mutex<Option<Vec<Track>>>,
     /// Why music can't play, if it can't.
     problem: Mutex<Option<String>>,
+    /// Faded out and paused: radio lets its stream go after a moment.
+    idle: AtomicBool,
 }
 
 impl Shared {
@@ -104,6 +163,8 @@ pub struct Music {
     silent_since: Option<Instant>,
     /// Tracks heard, oldest first, for Back.
     history: Vec<Track>,
+    /// The source the worker plays.
+    source: MusicSource,
 }
 
 /// What plays now, for the screen.
@@ -114,19 +175,32 @@ pub struct NowPlaying {
     /// Seconds into the track, and its length (0 when unknown).
     pub position: u32,
     pub duration: u32,
+    /// The radio station, for internet radio (empty otherwise).
+    pub station: String,
 }
 
 impl Music {
-    /// Called every frame. `on` is the setting, `audible` whether Lume is on screen now, and
-    /// `level` the music level (0 to 1).
+    /// Called every frame. `on` is the setting, `source` where the music comes from,
+    /// `audible` whether Lume is on screen now, and `level` the music level (0 to 1).
     pub fn sync(
         &mut self,
         sdl: &sdl2::Sdl,
         preferences: &Path,
         on: bool,
+        source: &MusicSource,
         audible: bool,
         level: f32,
     ) {
+        // A new source: stop the old one now and start afresh.
+        if *source != self.source {
+            if let Some(shared) = self.shared.take() {
+                shared.stop.store(true, Ordering::Relaxed);
+            }
+            self.device = None;
+            self.history.clear();
+            self.silent_since = None;
+            self.source = source.clone();
+        }
         if !on {
             // Off: fade out, then let go of everything.
             if let Some(shared) = &self.shared {
@@ -161,7 +235,11 @@ impl Music {
             }
             let worker = shared.clone();
             let directory = preferences.to_path_buf();
-            std::thread::spawn(move || play(&worker, &directory));
+            let source = self.source.clone();
+            std::thread::spawn(move || match source {
+                MusicSource::Radio { id } => radio(worker, &id),
+                source => play(&worker, &directory, &source),
+            });
             self.shared = Some(shared);
         }
         let (Some(shared), Some(device)) = (&self.shared, &self.device) else {
@@ -170,6 +248,9 @@ impl Music {
         let target = if audible { level.clamp(0., 1.) } else { 0. };
         shared.target.store(target.to_bits(), Ordering::Relaxed);
         let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
+        shared
+            .idle
+            .store(target <= 0. && gain <= 0., Ordering::Relaxed);
         if target > 0. {
             self.silent_since = None;
             device.resume();
@@ -203,6 +284,7 @@ impl Music {
             artist: track.artist.clone(),
             position: ((played - start) / 2 / RATE as u64) as u32,
             duration: (track.duration / 1000) as u32,
+            station: track.station.clone(),
         })
     }
 
@@ -261,9 +343,9 @@ impl Music {
     }
 }
 
-/// The worker: fetches random tracks from Plex and decodes them, one after another, keeping a
-/// few seconds ready ahead of the player.
-fn play(shared: &Shared, preferences: &Path) {
+/// The worker for Plex: fetches tracks (the library at random, or a playlist shuffled) and
+/// decodes them, one after another, keeping a few seconds ready ahead of the player.
+fn play(shared: &Shared, preferences: &Path, source: &MusicSource) {
     let mut plex = crate::plex::Client::new(preferences);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
@@ -287,7 +369,11 @@ fn play(shared: &Shared, preferences: &Path) {
             }
         }
         if queue.is_empty() {
-            match plex.random_tracks() {
+            let tracks = match source {
+                MusicSource::Playlist { key, .. } => plex.playlist_tracks(key, seed()),
+                _ => plex.random_tracks(),
+            };
+            match tracks {
                 Ok(tracks) => queue.extend(tracks),
                 Err(error) => {
                     eprintln!("Luma music: {error}");
@@ -319,7 +405,15 @@ fn play(shared: &Shared, preferences: &Path) {
                     started.elapsed().as_millis()
                 );
                 *shared.problem.lock().unwrap() = None;
-                if let Err(error) = decode(shared, bytes, &track) {
+                let mut hint = Hint::new();
+                if let Some(extension) = PathBuf::from(&track.part)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                {
+                    hint.with_extension(extension);
+                }
+                let source = Box::new(Cursor::new(bytes));
+                if let Err(error) = decode(shared, source, hint, &track, &|| None) {
                     eprintln!("Luma music: {}: {error}", track.title);
                     failures += 1;
                 } else {
@@ -339,6 +433,256 @@ fn play(shared: &Shared, preferences: &Path) {
             failures = 0;
         }
     }
+}
+
+/// The worker for internet radio: opens the station's stream and decodes it as it arrives.
+/// Songs are named from the stream's own titles. Faded out a moment, it lets the stream go and
+/// waits; heard again, it opens the stream afresh, so what plays is live.
+fn radio(shared: Arc<Shared>, id: &str) {
+    let Some((name, _)) = station(id) else {
+        return;
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(15)))
+        .max_redirects(3)
+        .proxy(None)
+        .build()
+        .new_agent();
+    let mut failures = 0;
+    while !shared.stop.load(Ordering::Relaxed) {
+        // Faded out: wait to be heard, then start live.
+        if shared.idle.load(Ordering::Relaxed) {
+            while shared.idle.load(Ordering::Relaxed) {
+                if wait(&shared, Duration::from_millis(200)) {
+                    return;
+                }
+            }
+        }
+        if let Ok(mut samples) = shared.samples.lock() {
+            samples.clear();
+        }
+        if let Ok(mut starts) = shared.starts.lock() {
+            starts.clear();
+        }
+        if let Ok(mut jump) = shared.jump.lock() {
+            *jump = None;
+        }
+        let started = Instant::now();
+        let opened = agent
+            .get(&stream_url(id))
+            .header("Icy-MetaData", "1")
+            .header("User-Agent", "Lume")
+            .call();
+        let response = match opened {
+            Ok(response) if response.status().is_success() => response,
+            _ => {
+                eprintln!("Luma music: {name} couldn't be reached");
+                failures += 1;
+                if failures >= 3 {
+                    *shared.problem.lock().unwrap() = Some(format!("{name} couldn't be reached"));
+                }
+                if wait(
+                    &shared,
+                    Duration::from_secs(if failures >= 3 { 30 } else { 3 }),
+                ) {
+                    return;
+                }
+                continue;
+            }
+        };
+        eprintln!(
+            "Luma music: {name} live ({} ms)",
+            started.elapsed().as_millis()
+        );
+        *shared.problem.lock().unwrap() = None;
+        let interval = response
+            .headers()
+            .get("icy-metaint")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|interval| *interval > 0 && *interval <= 1 << 20)
+            .unwrap_or(0);
+        let title: Arc<Mutex<Option<String>>> = Arc::default();
+        let (sender, receiver) = sync_channel::<Vec<u8>>(16);
+        let mut reader = Icy {
+            inner: response.into_body().into_reader(),
+            interval,
+            until: interval,
+            title: title.clone(),
+        };
+        // The network is read on its own thread, so a stalled stream can't hold the worker.
+        std::thread::spawn(move || {
+            loop {
+                let mut chunk = vec![0; 16 * 1024];
+                match reader.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(read) => {
+                        chunk.truncate(read);
+                        if sender.send(chunk).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        let stream = Chunks {
+            receiver: Mutex::new(receiver),
+            current: Vec::new(),
+            at: 0,
+            shared: shared.clone(),
+        };
+        let first = Track {
+            title: name.to_owned(),
+            station: name.to_owned(),
+            ..Track::default()
+        };
+        let heard: Mutex<Option<String>> = Mutex::new(None);
+        let retitle = || {
+            let now = title.lock().ok()?.clone()?;
+            let mut heard = heard.lock().ok()?;
+            if heard.as_deref() == Some(&now) {
+                return None;
+            }
+            *heard = Some(now.clone());
+            Some(song(&now, name))
+        };
+        let mut hint = Hint::new();
+        hint.with_extension("mp3");
+        let result = decode(
+            &shared,
+            Box::new(ReadOnlySource::new(stream)),
+            hint,
+            &first,
+            &retitle,
+        );
+        if let Err(error) = &result {
+            eprintln!("Luma music: {name}: {error}");
+        }
+        // A stream that fails or ends at once is tried again more slowly.
+        let let_go = shared.idle.load(Ordering::Relaxed) || shared.stop.load(Ordering::Relaxed);
+        if result.is_err() || (!let_go && started.elapsed() < Duration::from_secs(10)) {
+            failures += 1;
+            if failures >= 3 {
+                *shared.problem.lock().unwrap() = Some(format!("{name} couldn't be played"));
+            }
+            if wait(
+                &shared,
+                Duration::from_secs(if failures >= 3 { 30 } else { 3 }),
+            ) {
+                return;
+            }
+        } else {
+            failures = 0;
+        }
+    }
+}
+
+/// A radio song from the stream's "Artist - Title".
+fn song(stream_title: &str, station: &str) -> Track {
+    let (artist, title) = match stream_title.split_once(" - ") {
+        Some((artist, title)) => (artist.trim(), title.trim()),
+        None => ("", stream_title.trim()),
+    };
+    Track {
+        title: if title.is_empty() { station } else { title }
+            .chars()
+            .take(200)
+            .collect(),
+        artist: artist.chars().take(200).collect(),
+        station: station.to_owned(),
+        ..Track::default()
+    }
+}
+
+/// Reads an Icecast stream with its titles taken out: every `interval` bytes of audio come a
+/// length byte and that many 16-byte blocks of "StreamTitle='…';".
+struct Icy<R> {
+    inner: R,
+    interval: usize,
+    until: usize,
+    title: Arc<Mutex<Option<String>>>,
+}
+
+impl<R: Read> Read for Icy<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.interval == 0 {
+            return self.inner.read(buffer);
+        }
+        if self.until == 0 {
+            let mut length = [0u8; 1];
+            self.inner.read_exact(&mut length)?;
+            let mut block = vec![0u8; length[0] as usize * 16];
+            self.inner.read_exact(&mut block)?;
+            if let Some(title) = stream_title(&block)
+                && let Ok(mut current) = self.title.lock()
+            {
+                *current = Some(title);
+            }
+            self.until = self.interval;
+        }
+        let most = buffer.len().min(self.until);
+        let read = self.inner.read(&mut buffer[..most])?;
+        self.until -= read;
+        Ok(read)
+    }
+}
+
+/// The song in an Icecast title block, if it names one.
+fn stream_title(block: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(block);
+    let start = text.find("StreamTitle='")? + "StreamTitle='".len();
+    let rest = &text[start..];
+    let end = rest.find("';").unwrap_or(rest.trim_end_matches('\0').len());
+    let title = rest[..end].trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// The stream's audio as the network thread passes it on. Nothing for a while (or the worker
+/// stopping) ends it, so the worker opens the stream again.
+struct Chunks {
+    receiver: Mutex<Receiver<Vec<u8>>>,
+    current: Vec<u8>,
+    at: usize,
+    shared: Arc<Shared>,
+}
+
+impl Read for Chunks {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let started = Instant::now();
+        while self.at >= self.current.len() {
+            if self.shared.stop.load(Ordering::Relaxed) {
+                return Ok(0);
+            }
+            let next = self
+                .receiver
+                .lock()
+                .map_err(|_| std::io::ErrorKind::Other)?
+                .recv_timeout(Duration::from_millis(250));
+            match next {
+                Ok(chunk) => {
+                    self.current = chunk;
+                    self.at = 0;
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(0),
+                Err(RecvTimeoutError::Timeout) if started.elapsed() >= RADIO_STALL => {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        let count = buffer.len().min(self.current.len() - self.at);
+        buffer[..count].copy_from_slice(&self.current[self.at..self.at + count]);
+        self.at += count;
+        Ok(count)
+    }
+}
+
+/// A seed for shuffling, from the clock.
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |since| since.as_nanos() as u64)
 }
 
 /// Sleeps up to `time`; true when the worker should stop.
@@ -371,16 +715,18 @@ fn fetch(agent: &ureq::Agent, server: &str, token: &str, part: &str) -> Result<V
     Ok(bytes)
 }
 
-/// Decodes a track into the shared buffer as 48 kHz stereo, waiting while plenty is ready.
-fn decode(shared: &Shared, bytes: Vec<u8>, track: &Track) -> Result<(), String> {
-    let mut hint = Hint::new();
-    if let Some(extension) = PathBuf::from(&track.part)
-        .extension()
-        .and_then(|extension| extension.to_str())
-    {
-        hint.with_extension(extension);
-    }
-    let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+/// Decodes a track (or a radio stream) into the shared buffer as 48 kHz stereo, waiting while
+/// plenty is ready. `retitle` gives the next song when a stream announces one; a stream also
+/// stops once it has been faded out a moment, so it starts live when heard again.
+fn decode(
+    shared: &Shared,
+    source: Box<dyn MediaSource>,
+    hint: Hint,
+    track: &Track,
+    retitle: &dyn Fn() -> Option<Track>,
+) -> Result<(), String> {
+    let live = !track.station.is_empty();
+    let source = MediaSourceStream::new(source, Default::default());
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -430,6 +776,7 @@ fn decode(shared: &Shared, bytes: Vec<u8>, track: &Track) -> Result<(), String> 
             .collect();
         let ready = resampler.convert(&stereo, spec.rate);
         // Wait while plenty is already decoded.
+        let mut idle_since: Option<Instant> = None;
         loop {
             let queued = shared.samples.lock().map_or(0, |samples| samples.len());
             if queued < AHEAD {
@@ -438,9 +785,24 @@ fn decode(shared: &Shared, bytes: Vec<u8>, track: &Track) -> Result<(), String> 
             if shared.stop.load(Ordering::Relaxed) || jumping() {
                 return Ok(());
             }
+            if live && shared.idle.load(Ordering::Relaxed) {
+                if idle_since.get_or_insert_with(Instant::now).elapsed() >= RADIO_IDLE {
+                    return Ok(());
+                }
+            } else {
+                idle_since = None;
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         if let Ok(mut samples) = shared.samples.lock() {
+            // The stream named a new song: it starts here.
+            if let Some(next) = retitle() {
+                let start = shared.played.load(Ordering::Relaxed) + samples.len() as u64;
+                if let Ok(mut starts) = shared.starts.lock() {
+                    starts.push_back((start, next));
+                }
+                announced = true;
+            }
             if !announced {
                 // The track starts after everything already waiting to be played.
                 let start = shared.played.load(Ordering::Relaxed) + samples.len() as u64;
@@ -517,7 +879,87 @@ mod tests {
             artist: String::new(),
             part: format!("/library/parts/{name}"),
             duration: 200_000,
+            ..Track::default()
         }
+    }
+
+    #[test]
+    fn radio_titles_come_out_of_the_stream() {
+        // Audio "abcd", a title block, then "efgh": the reader passes on only the audio.
+        let title = b"StreamTitle='Boards of Canada - Dayvan Cowboy';";
+        let blocks = title.len().div_ceil(16);
+        let mut bytes = b"abcd".to_vec();
+        bytes.push(blocks as u8);
+        let mut block = title.to_vec();
+        block.resize(blocks * 16, 0);
+        bytes.extend(block);
+        bytes.extend(b"efgh");
+        bytes.push(0);
+        let found: Arc<Mutex<Option<String>>> = Arc::default();
+        let mut reader = Icy {
+            inner: Cursor::new(bytes),
+            interval: 4,
+            until: 4,
+            title: found.clone(),
+        };
+        let mut audio = Vec::new();
+        reader.read_to_end(&mut audio).unwrap();
+        assert_eq!(audio, b"abcdefgh");
+        let heard = found.lock().unwrap().clone().unwrap();
+        assert_eq!(heard, "Boards of Canada - Dayvan Cowboy");
+        let song = song(&heard, "Groove Salad");
+        assert_eq!(song.artist, "Boards of Canada");
+        assert_eq!(song.title, "Dayvan Cowboy");
+        assert_eq!(song.station, "Groove Salad");
+        // A title with no artist, and an empty one.
+        assert_eq!(super::song("Station ID", "Lush").title, "Station ID");
+        assert_eq!(stream_title(b"StreamTitle='';\0\0"), None);
+    }
+
+    #[test]
+    fn the_music_source_setting_reads_safely() {
+        let read = |json: &str| {
+            serde_json::from_str::<crate::model::Preferences>(&format!(
+                "{{\"music_source\": {json}}}"
+            ))
+            .unwrap()
+            .music_source
+        };
+        assert_eq!(read(r#"{"kind":"library"}"#), MusicSource::Library);
+        assert_eq!(
+            read(r#"{"kind":"playlist","key":"123","title":"Dinner"}"#),
+            MusicSource::Playlist {
+                key: "123".into(),
+                title: "Dinner".into()
+            }
+        );
+        assert_eq!(
+            read(r#"{"kind":"radio","id":"lush"}"#),
+            MusicSource::Radio { id: "lush".into() }
+        );
+        // Anything else plays the library.
+        assert_eq!(
+            read(r#"{"kind":"playlist","key":"../x","title":"x"}"#),
+            MusicSource::Library
+        );
+        assert_eq!(
+            read(r#"{"kind":"radio","id":"elsewhere"}"#),
+            MusicSource::Library
+        );
+        assert_eq!(read(r#""spotify""#), MusicSource::Library);
+        let saved = serde_json::to_string(&MusicSource::Radio { id: "lush".into() }).unwrap();
+        assert_eq!(saved, r#"{"kind":"radio","id":"lush"}"#);
+    }
+
+    #[test]
+    fn stations_go_round_the_list() {
+        let first = STATIONS[0].0;
+        let last = STATIONS[STATIONS.len() - 1].0;
+        assert_eq!(next_station(last, true), first);
+        assert_eq!(next_station(first, false), last);
+        assert_eq!(next_station("gone", true), STATIONS[1].0);
+        assert!(station("christmas").is_some());
+        assert!(station("nope").is_none());
     }
 
     #[test]

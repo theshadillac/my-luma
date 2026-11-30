@@ -1,7 +1,7 @@
 use crate::i18n::Language;
 use crate::model::{
     App, BACKGROUNDS, CATEGORIES, CUSTOM_TILE_PREFIX, CustomTile, INPUT_NAME_LIMIT, InputMode,
-    Inventory, Preferences, clean_input_name,
+    Inventory, MusicSource, Preferences, clean_input_name,
 };
 use crate::text_rendering::TextRendering;
 use crate::weather::{self, Unit};
@@ -51,7 +51,12 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
                 MUSIC_ROW,
             ];
             if preferences.music {
-                rows.extend([MUSIC_WHEN_ROW, MUSIC_LEVEL_ROW, MUSIC_DISPLAY_ROW]);
+                rows.extend([
+                    MUSIC_SOURCE_ROW,
+                    MUSIC_WHEN_ROW,
+                    MUSIC_LEVEL_ROW,
+                    MUSIC_DISPLAY_ROW,
+                ]);
             }
             rows.push(MORE_APPS_ROW);
             rows
@@ -139,6 +144,7 @@ pub const MUSIC_ROW: usize = 37;
 pub const MUSIC_WHEN_ROW: usize = 38;
 pub const MUSIC_LEVEL_ROW: usize = 39;
 pub const MUSIC_DISPLAY_ROW: usize = 40;
+pub const MUSIC_SOURCE_ROW: usize = 41;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
@@ -427,6 +433,8 @@ pub enum Subpage {
     Discover,
     /// Spotlight's rows: turn each on or off, and move them.
     SpotlightRows,
+    /// Where the background music comes from.
+    MusicSource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -551,6 +559,10 @@ pub struct State {
     pub music_paused: bool,
     pub music_panel: bool,
     pub music_request: Option<bool>,
+    /// The user's Plex music playlists, once asked for (or why they couldn't be listed).
+    pub music_playlists: Option<Result<Vec<crate::plex::Playlist>, String>>,
+    /// The playlists should be listed (the music source chooser opened).
+    music_playlists_wanted: bool,
     /// What the TV did with the last UI sound, e.g. "pulseaudio · playing"; shown in Settings.
     pub ui_sounds_detail: Option<String>,
     /// Playback outputs the TV offers for UI sounds (filled once audio is first used).
@@ -610,6 +622,8 @@ impl State {
             music_paused: false,
             music_panel: false,
             music_request: None,
+            music_playlists: None,
+            music_playlists_wanted: false,
             ui_sounds_detail: None,
             ui_sound_outputs: Vec::new(),
             lift_levels: (0., 1.),
@@ -2086,6 +2100,124 @@ impl State {
         }
     }
 
+    /// The music source chooser's rows: the source each picks (none for a note), its title
+    /// and a description.
+    pub fn music_sources(&self) -> Vec<(Option<MusicSource>, String, String)> {
+        let language = self.preferences.language;
+        let mut rows = vec![(
+            Some(MusicSource::Library),
+            language.t("musicLibrary").to_owned(),
+            language.t("musicLibraryHint").to_owned(),
+        )];
+        let songs =
+            |count: u64| language.format("musicPlaylistSongs", &[("count", &count.to_string())]);
+        let mut listed = false;
+        match &self.music_playlists {
+            Some(Ok(playlists)) if !playlists.is_empty() => {
+                for playlist in playlists {
+                    let source = MusicSource::Playlist {
+                        key: playlist.key.clone(),
+                        title: playlist.title.clone(),
+                    };
+                    listed |= source == self.preferences.music_source;
+                    rows.push((Some(source), playlist.title.clone(), songs(playlist.count)));
+                }
+            }
+            Some(Ok(_)) => rows.push((
+                None,
+                language.t("musicPlaylistsNone").to_owned(),
+                String::new(),
+            )),
+            Some(Err(error)) => rows.push((
+                None,
+                language.t("musicPlaylistsError").to_owned(),
+                error.clone(),
+            )),
+            None => rows.push((
+                None,
+                language.t("musicPlaylistsLoading").to_owned(),
+                String::new(),
+            )),
+        }
+        // The chosen playlist stays listed while the list loads (or if it has gone).
+        if let MusicSource::Playlist { title, .. } = &self.preferences.music_source
+            && !listed
+        {
+            rows.insert(
+                1,
+                (
+                    Some(self.preferences.music_source.clone()),
+                    title.clone(),
+                    language.t("musicPlaylist").to_owned(),
+                ),
+            );
+        }
+        for (id, name, style) in crate::music::STATIONS {
+            rows.push((
+                Some(MusicSource::Radio { id: id.to_owned() }),
+                name.to_owned(),
+                language.format("musicRadio", &[("style", style)]),
+            ));
+        }
+        rows
+    }
+
+    /// The chosen source, short, for its Settings row.
+    pub fn music_source_label(&self) -> String {
+        match &self.preferences.music_source {
+            MusicSource::Library => self.preferences.language.t("musicLibrary").to_owned(),
+            MusicSource::Playlist { title, .. } => title.clone(),
+            MusicSource::Radio { id } => {
+                crate::music::station(id).map_or_else(String::new, |(name, _)| name.to_owned())
+            }
+        }
+    }
+
+    /// Opens the music source chooser, asking Plex for the playlists afresh.
+    fn open_music_source(&mut self) {
+        self.subpage = Some(Subpage::MusicSource);
+        self.music_playlists = None;
+        self.music_playlists_wanted = true;
+        let current = self
+            .music_sources()
+            .iter()
+            .position(|(source, _, _)| source.as_ref() == Some(&self.preferences.music_source))
+            .unwrap_or(0);
+        self.focus = Target::Choice(current);
+        self.scroll = 0.;
+        if !self.preferences.reduced_motion {
+            self.panel_started = Some(Instant::now());
+        }
+        self.dirty = true;
+    }
+
+    /// The playlists should be listed now (once per opening of the chooser).
+    pub fn take_music_playlists(&mut self) -> bool {
+        std::mem::take(&mut self.music_playlists_wanted)
+    }
+
+    /// The playlists arrived: the chooser keeps the same source focused.
+    pub fn music_playlists_loaded(&mut self, result: Result<Vec<crate::plex::Playlist>, String>) {
+        let focused = match self.focus {
+            Target::Choice(index) if self.subpage == Some(Subpage::MusicSource) => self
+                .music_sources()
+                .into_iter()
+                .nth(index)
+                .and_then(|(source, _, _)| source),
+            _ => None,
+        };
+        self.music_playlists = Some(result);
+        if let Some(focused) = focused
+            && let Some(at) = self
+                .music_sources()
+                .iter()
+                .position(|(source, _, _)| source.as_ref() == Some(&focused))
+        {
+            self.focus = Target::Choice(at);
+        }
+        self.dirty = true;
+    }
+
     /// Opens Spotlight's row chooser in Settings.
     fn open_spotlight_rows(&mut self) {
         self.subpage = Some(Subpage::SpotlightRows);
@@ -2844,6 +2976,7 @@ impl State {
                 self.spotlight.moving = None;
                 Target::Setting(SPOTLIGHT_ROWS_ROW)
             }
+            Some(Subpage::MusicSource) => Target::Setting(MUSIC_SOURCE_ROW),
             Some(Subpage::ClockFormat) => {
                 self.subpage = Some(Subpage::Clock);
                 Target::ClockFormat
@@ -3070,6 +3203,7 @@ impl State {
                     Some(Subpage::MoveCollection(_)) => self.collections().len(),
                     Some(Subpage::ClockSize) => crate::model::ClockSize::ALL.len(),
                     Some(Subpage::DateFormat) => crate::model::DateFormat::ALL.len(),
+                    Some(Subpage::MusicSource) => self.music_sources().len(),
                     _ => 3,
                 };
                 match direction {
@@ -4159,9 +4293,18 @@ impl State {
                 self.pressed = None;
             }
             Target::TvSettings => return vec![Effect::Launch("com.palm.app.settings".into())],
-            Target::Music(0) => self.music_request = Some(false),
+            Target::Music(index @ (0 | 2)) => {
+                // On the radio, back and next change station.
+                if let MusicSource::Radio { id } = &self.preferences.music_source {
+                    let id = crate::music::next_station(id, index == 2).to_owned();
+                    self.preferences.music_source = MusicSource::Radio { id };
+                    self.music_paused = false;
+                    self.dirty = true;
+                    return vec![Effect::Save];
+                }
+                self.music_request = Some(index == 2);
+            }
             Target::Music(1) => self.music_paused = !self.music_paused,
-            Target::Music(2) => self.music_request = Some(true),
             Target::Music(_) => {
                 self.music_panel = false;
                 self.open(2);
@@ -4518,6 +4661,10 @@ impl State {
                     }
                     MUSIC_WHEN_ROW => {
                         self.preferences.music_when = self.preferences.music_when.next()
+                    }
+                    MUSIC_SOURCE_ROW => {
+                        self.open_music_source();
+                        return vec![];
                     }
                     MUSIC_LEVEL_ROW => {
                         // 25 %, 50 %, 75 %, 100 %, round again.
@@ -4926,6 +5073,15 @@ impl State {
                         } else {
                             Unit::Celsius
                         }
+                    }
+                    Some(Subpage::MusicSource) => {
+                        let Some((Some(source), _, _)) =
+                            self.music_sources().into_iter().nth(index)
+                        else {
+                            return vec![];
+                        };
+                        self.preferences.music_source = source;
+                        self.music_paused = false;
                     }
                     Some(Subpage::Language) => {
                         self.preferences.language =

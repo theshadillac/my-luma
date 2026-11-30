@@ -1198,6 +1198,7 @@ fn run() -> Result<(), String> {
                 wallpapers::Event::SpotlightDetails(key, summary, art) => {
                     state.spotlight_details(&key, summary, art)
                 }
+                wallpapers::Event::MusicPlaylists(result) => state.music_playlists_loaded(result),
                 wallpapers::Event::SuggestionAdded(id, result) => {
                     state.suggestion_added(&id, result)
                 }
@@ -1260,6 +1261,9 @@ fn run() -> Result<(), String> {
         let unix = state::unix_now();
         if state.take_spotlight_load() {
             wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone());
+        }
+        if state.take_music_playlists() {
+            wallpaper_service.music_playlists();
         }
         for (key, art_path, need_summary) in state.take_spotlight_details() {
             wallpaper_service.spotlight_details(key, art_path, need_summary);
@@ -1978,6 +1982,7 @@ fn run() -> Result<(), String> {
                     .parent()
                     .unwrap_or(std::path::Path::new(".")),
                 state.preferences.music,
+                &state.preferences.music_source,
                 visible
                     && (focused || lume_in_front.load(std::sync::atomic::Ordering::Relaxed))
                     && !state.launching
