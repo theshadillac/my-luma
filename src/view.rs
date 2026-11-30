@@ -2891,16 +2891,36 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
                     );
                 }
             }
-            // Where it opens, in the corner: the service's logo from Plex, or Plex's own for
-            // Plex titles (and services whose logo hasn't arrived).
+            // Where it opens, in the corner: the service's logo from Plex; PlxNative's own icon
+            // for library titles it opens; otherwise Plex's chevron (also for services whose
+            // logo hasn't arrived).
             let badge = Rect::new(rect.x + w - 54., rect.y + 10., 44., 44.);
-            out.shadow(badge, 10., 8., 2., 0.35);
-            match state
+            let offer_logo = state
                 .card_offer(item)
-                .and_then(|(offer, _)| offer.logo.as_ref())
-            {
-                Some(logo) => out.image(logo.to_string_lossy().into_owned(), badge, 10., false),
-                None => {
+                .and_then(|(offer, _)| offer.logo.as_ref());
+            let plxnative = (offer_logo.is_none() && state.plxnative_params(row, item).is_some())
+                .then(|| {
+                    state
+                        .inventory
+                        .apps
+                        .iter()
+                        .find(|app| app.id == crate::state::PLXNATIVE_APP)
+                        .and_then(|app| app.icon.as_ref())
+                        .and_then(|source| assets.artwork.get(source))
+                })
+                .flatten();
+            match (offer_logo, plxnative) {
+                (Some(logo), _) => {
+                    out.shadow(badge, 10., 8., 2., 0.35);
+                    out.image(logo.to_string_lossy().into_owned(), badge, 10., false);
+                }
+                (None, Some(image)) => {
+                    let wide = Rect::new(rect.x + w - 82., rect.y + 10., 72., 40.5);
+                    out.shadow(wide, 10., 8., 2., 0.35);
+                    out.draw.push(Draw::AppImage(image, wide, 10., [1.; 4]));
+                }
+                (None, None) => {
+                    out.shadow(badge, 10., 8., 2., 0.35);
                     out.shape(badge, 10., c(0x1f1f1f, 1.));
                     out.icon(assets, "plex-chevron", badge.inset(9.), c(0xebaf00, 1.));
                 }

@@ -123,6 +123,8 @@ pub const SPOTLIGHT_FIRST_ROW: usize = 33;
 pub const DIM_OTHERS_ROW: usize = 34;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
+/// PlxNative, the native Plex client: it opens a library title from its launch params.
+pub const PLXNATIVE_APP: &str = "com.beb.plxnative";
 
 /// Falling weather drawn over Home's wallpaper.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1785,6 +1787,29 @@ impl State {
     }
 
     /// Spotlight's rows arrived (or why not). A failed refresh keeps the rows already shown.
+    /// PlxNative's launch params for a card from the user's own server, when PlxNative is
+    /// installed: Continue watching plays where it left off, anything else opens its page.
+    pub fn plxnative_params(
+        &self,
+        row: &crate::plex::Row,
+        item: &crate::plex::Item,
+    ) -> Option<serde_json::Value> {
+        (crate::plex::library_key(&item.key)
+            && self
+                .inventory
+                .apps
+                .iter()
+                .any(|app| app.id == PLXNATIVE_APP))
+        .then(|| {
+            let action = if row.title == crate::plex::CONTINUE_WATCHING {
+                "play"
+            } else {
+                "open"
+            };
+            serde_json::json!({"plex": {"ratingKey": item.key, "action": action}})
+        })
+    }
+
     /// The first of a card's services whose app is installed, with that app's id.
     pub fn card_offer<'a>(
         &self,
@@ -3807,8 +3832,18 @@ impl State {
                     }];
                 }
                 // Anything else is a Plex title (the user's library, or a Discover title not
-                // on their services): Plex opens it, and its badge says so.
-                return vec![Effect::Launch(PLEX_APP.to_string())];
+                // on their services): PlxNative opens library titles at the title, otherwise
+                // Plex opens; the badge says which.
+                return vec![match self
+                    .spotlight
+                    .rows
+                    .get(row)
+                    .and_then(|cards| cards.items.get(column).map(|item| (cards, item)))
+                    .and_then(|(cards, item)| self.plxnative_params(cards, item))
+                {
+                    Some(params) => Effect::LaunchTitle(PLXNATIVE_APP.into(), params),
+                    None => Effect::Launch(PLEX_APP.to_string()),
+                }];
             }
             Target::MoreApps => self.open_drawer(),
             Target::ClockPosition => {

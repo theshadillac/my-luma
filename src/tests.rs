@@ -5468,6 +5468,34 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
         state.activate(),
         vec![Effect::Launch(crate::state::PLEX_APP.into())]
     );
+    // With PlxNative installed, library titles open in it: Continue watching plays, other
+    // rows open the title's page.
+    let mut plxnative = state.inventory.apps[0].clone();
+    plxnative.id = crate::state::PLXNATIVE_APP.into();
+    plxnative.title = "PlxNative".into();
+    state.inventory.apps.push(plxnative);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::LaunchTitle(
+            crate::state::PLXNATIVE_APP.into(),
+            serde_json::json!({"plex": {"ratingKey": "3", "action": "play"}})
+        )]
+    );
+    let mut rows = state.spotlight.rows.clone();
+    rows[1].items[0].key = "4".into();
+    state.spotlight_loaded(Ok(rows));
+    state.focus = Target::SpotlightCard(1, 0);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::LaunchTitle(
+            crate::state::PLXNATIVE_APP.into(),
+            serde_json::json!({"plex": {"ratingKey": "4", "action": "open"}})
+        )]
+    );
+    state
+        .inventory
+        .apps
+        .retain(|app| app.id != crate::state::PLXNATIVE_APP);
     // Without services of its own, even a card in a service's row is a Plex title.
     state.focus = Target::SpotlightCard(1, 0);
     assert_eq!(

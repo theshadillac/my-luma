@@ -67,6 +67,8 @@ const SERVICES: [(&[&str], Option<&str>, &str); 7] = [
     (&["nbc", "abc", "cbs", "fox"], None, "YouTube TV"),
     (&["youtube"], Some("youtube"), "YouTube"),
 ];
+/// The first row's title: what the user is partway through on their own server.
+pub const CONTINUE_WATCHING: &str = "Continue watching";
 /// How recently something must have been watched to be in Continue watching.
 const RECENT_WATCHING: u64 = 28 * 24 * 60 * 60;
 /// How long a title's services are trusted before asking Plex again.
@@ -256,7 +258,7 @@ impl Client {
                         .into_iter()
                         .filter(|item| item.progress > 0.)
                         .collect();
-                    rows.push(row("Continue watching", None, continuing));
+                    rows.push(row(CONTINUE_WATCHING, None, continuing));
                 }
                 Err(error) => {
                     // The server may have moved (new address): look again next time.
@@ -779,6 +781,11 @@ fn keep_recent(deck: &mut Value, now: u64) {
     if let Some(list) = deck["MediaContainer"]["Metadata"].as_array_mut() {
         list.retain(|item| item["lastViewedAt"].as_i64().unwrap_or(0) >= since);
     }
+}
+
+/// Whether a key names an item on the user's own server (a number), not a Discover title.
+pub fn library_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 20 && key.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Discover's ids are 24 hex digits; the home server's are numbers.
