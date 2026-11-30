@@ -3032,10 +3032,12 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
             // for library titles it opens; otherwise Plex's chevron (also for services whose
             // logo hasn't arrived).
             let badge = Rect::new(rect.x + w - 54., rect.y + 10., 44., 44.);
-            let offer_logo = state
-                .card_offer(row, item)
-                .and_then(|(offer, _)| offer.logo.as_ref());
-            let plxnative = (offer_logo.is_none() && state.plxnative_params(row, item).is_some())
+            let destination = state.card_destination(row, item);
+            let offer_logo = match &destination {
+                crate::state::CardDestination::Service(offer, _) => offer.logo.as_ref(),
+                _ => None,
+            };
+            let plxnative = matches!(destination, crate::state::CardDestination::PlxNative(_))
                 .then(|| {
                     state
                         .inventory

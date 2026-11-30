@@ -741,12 +741,13 @@ fn worker(
                     "spotlight-services.json",
                     "spotlight-offers.json",
                     "spotlight-offers-2.json",
+                    "spotlight-offers-3.json",
                 ] {
                     let _ = std::fs::remove_file(spotlight.join(old));
                 }
                 let badges = plex.fill_offers(
                     &mut rows,
-                    &spotlight.join("spotlight-offers-3.json"),
+                    &spotlight.join("spotlight-offers-4.json"),
                     &spotlight.join("spotlight-logos"),
                 );
                 shown && (!badges || sender.send(Event::Spotlight(Ok(rows))).is_ok())

@@ -40,6 +40,11 @@ pub struct Item {
     pub(crate) art_path: Option<String>,
     /// The background art saved on the TV, once fetched.
     pub art: Option<PathBuf>,
+    /// Plex's id for the title ("plex://show/…"), to find it on the user's server.
+    #[serde(skip)]
+    pub(crate) guid: String,
+    /// The title's key on the user's own server, when a Discover title is also there.
+    pub library_key: Option<String>,
 }
 
 /// One of Stephen's services a title streams on (subscription or free).
@@ -419,6 +424,14 @@ impl Client {
         wanted.sort();
         wanted.dedup();
         let asked = wanted.len();
+        // Plex's ids for the titles, to find the ones on the user's own server.
+        let guids: std::collections::HashMap<String, String> = rows
+            .iter()
+            .flat_map(|row| &row.items)
+            .filter(|item| !item.guid.is_empty())
+            .map(|item| (item.key.clone(), item.guid.clone()))
+            .collect();
+        let server = self.server.clone();
         let next = std::sync::Mutex::new(wanted.into_iter());
         let found = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|scope| {
@@ -427,17 +440,37 @@ impl Client {
                     while let Some(key) = next.lock().ok().and_then(|mut keys| keys.next()) {
                         let path = format!("/library/metadata/{key}/availabilities");
                         // A failure is not remembered, so the next refresh asks again.
-                        if let Ok(reply) = self.get_json(&discover_base(), &token, &path)
-                            && let Ok(mut found) = found.lock()
-                        {
-                            found.push((key, offer_entries(&reply)));
+                        let Ok(reply) = self.get_json(&discover_base(), &token, &path) else {
+                            continue;
+                        };
+                        // The same title on the user's server, found by Plex's id for it.
+                        let library =
+                            server
+                                .as_deref()
+                                .zip(guids.get(&key))
+                                .and_then(|(server, guid)| {
+                                    self.get_json(
+                                        server,
+                                        &token,
+                                        &format!("/library/all?guid={guid}"),
+                                    )
+                                    .ok()?["MediaContainer"]["Metadata"][0]["ratingKey"]
+                                        .as_str()
+                                        .filter(|key| library_key(key))
+                                        .map(str::to_owned)
+                                });
+                        if let Ok(mut found) = found.lock() {
+                            found.push((key, offer_entries(&reply), library));
                         }
                     }
                 });
             }
         });
-        for (key, offers) in found.into_inner().unwrap_or_default() {
-            known.insert(key, serde_json::json!({ "at": now, "offers": offers }));
+        for (key, offers, library) in found.into_inner().unwrap_or_default() {
+            known.insert(
+                key,
+                serde_json::json!({ "at": now, "offers": offers, "library": library }),
+            );
         }
         if asked > 0
             && let Ok(bytes) = serde_json::to_vec(&known)
@@ -447,10 +480,15 @@ impl Client {
         let _ = std::fs::create_dir_all(logos);
         let mut changed = false;
         for item in rows.iter_mut().flat_map(|row| row.items.iter_mut()) {
-            let Some(entries) = known
-                .get(&item.key)
-                .and_then(|entry| entry["offers"].as_array())
-            else {
+            let Some(entry) = known.get(&item.key) else {
+                continue;
+            };
+            let library = entry["library"].as_str().map(str::to_owned);
+            if library != item.library_key {
+                item.library_key = library;
+                changed = true;
+            }
+            let Some(entries) = entry["offers"].as_array() else {
                 continue;
             };
             let offers: Vec<Offer> = entries
@@ -1175,6 +1213,21 @@ fn item(value: &Value) -> Option<Item> {
         }
         _ => 0.,
     };
+    // Plex's id for the title; Discover's key is that id, so it can stand in.
+    let guid = Some(text("guid"))
+        .filter(|guid| {
+            guid.starts_with("plex://")
+                && guid.len() < 80
+                && guid[7..]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '/')
+        })
+        .or_else(|| {
+            let kind = value["type"].as_str()?;
+            (discover_key(&key) && matches!(kind, "movie" | "show" | "season"))
+                .then(|| format!("plex://{kind}/{key}"))
+        })
+        .unwrap_or_default();
     Some(Item {
         key,
         title,
@@ -1191,6 +1244,8 @@ fn item(value: &Value) -> Option<Item> {
         art_path: ((art.starts_with('/') || art.starts_with("https://")) && art.len() < 300)
             .then_some(art),
         art: None,
+        guid,
+        library_key: None,
     })
 }
 
@@ -1440,6 +1495,28 @@ mod tests {
             1
         );
         assert_eq!(deck["MediaContainer"]["Metadata"][0]["ratingKey"], "1");
+    }
+
+    #[test]
+    fn titles_carry_plexs_id_to_find_them_on_the_users_server() {
+        let listed = item(
+            &json!({"ratingKey": "5d9c084fec357c001f9ab4d8", "type": "show",
+            "title": "One Piece", "guid": "plex://show/5d9c084fec357c001f9ab4d8"}),
+        )
+        .unwrap();
+        assert_eq!(listed.guid, "plex://show/5d9c084fec357c001f9ab4d8");
+        // Without a guid, Discover's key stands in.
+        let bare = item(
+            &json!({"ratingKey": "5d9c084fec357c001f9ab4d9", "type": "movie",
+            "title": "Dune"}),
+        )
+        .unwrap();
+        assert_eq!(bare.guid, "plex://movie/5d9c084fec357c001f9ab4d9");
+        // Anything odd is left out.
+        let odd = item(&json!({"ratingKey": "1", "type": "movie", "title": "X",
+            "guid": "plex://movie/1?x=y&z"}))
+        .unwrap();
+        assert_eq!(odd.guid, "");
     }
 
     #[test]

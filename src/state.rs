@@ -1868,20 +1868,42 @@ impl State {
         row: &crate::plex::Row,
         item: &crate::plex::Item,
     ) -> Option<serde_json::Value> {
-        (crate::plex::library_key(&item.key)
-            && self
-                .inventory
-                .apps
-                .iter()
-                .any(|app| app.id == PLXNATIVE_APP))
-        .then(|| {
-            let action = if row.title == crate::plex::CONTINUE_WATCHING {
-                "play"
-            } else {
-                "open"
-            };
-            serde_json::json!({"plex": {"ratingKey": item.key, "action": action}})
-        })
+        // Its own key, or the key of the same title on the user's server.
+        let key = Some(item.key.as_str())
+            .filter(|key| crate::plex::library_key(key))
+            .or(item.library_key.as_deref())?;
+        self.inventory
+            .apps
+            .iter()
+            .any(|app| app.id == PLXNATIVE_APP)
+            .then(|| {
+                let action = if row.title == crate::plex::CONTINUE_WATCHING {
+                    "play"
+                } else {
+                    "open"
+                };
+                serde_json::json!({"plex": {"ratingKey": key, "action": action}})
+            })
+    }
+
+    /// Where a card opens: in a service's own row, that service; otherwise a title on the
+    /// user's own server opens in PlxNative, then the best of their services; failing those,
+    /// PlxNative for library titles in a service's row, else Plex.
+    pub fn card_destination<'a>(
+        &self,
+        row: &crate::plex::Row,
+        item: &'a crate::plex::Item,
+    ) -> CardDestination<'a> {
+        let plxnative = self.plxnative_params(row, item);
+        if row.service.is_none()
+            && let Some(params) = plxnative.clone()
+        {
+            return CardDestination::PlxNative(params);
+        }
+        if let Some((offer, app)) = self.card_offer(row, item) {
+            return CardDestination::Service(offer, app);
+        }
+        plxnative.map_or(CardDestination::Plex, CardDestination::PlxNative)
     }
 
     /// The first of a card's services whose app is installed, with that app's id.
@@ -4042,36 +4064,25 @@ impl State {
             }
             Target::DrawerTab(tab) => return self.select_drawer_tab(tab == 1),
             Target::SpotlightRowItem(index) => return self.toggle_spotlight_row(index),
-            // Apps take no links to a title from other apps: a card in a service's row opens
-            // that service's app when installed, every other card opens Plex.
-            // A card opens the first of the user's services its title streams on, otherwise
-            // Plex.
             Target::SpotlightCard(row, column) => {
-                if let Some((offer, app)) = self
-                    .spotlight
-                    .rows
-                    .get(row)
-                    .and_then(|row| row.items.get(column).map(|item| (row, item)))
-                    .and_then(|(row, item)| self.card_offer(row, item))
-                {
-                    // Straight to the title where the app is known to accept it.
-                    return vec![match &offer.title_params {
-                        Some(params) => Effect::LaunchTitle(app, params.clone()),
-                        None => Effect::Launch(app),
-                    }];
-                }
-                // Anything else is a Plex title (the user's library, or a Discover title not
-                // on their services): PlxNative opens library titles at the title, otherwise
-                // Plex opens; the badge says which.
-                return vec![match self
+                let Some((cards, item)) = self
                     .spotlight
                     .rows
                     .get(row)
                     .and_then(|cards| cards.items.get(column).map(|item| (cards, item)))
-                    .and_then(|(cards, item)| self.plxnative_params(cards, item))
-                {
-                    Some(params) => Effect::LaunchTitle(PLXNATIVE_APP.into(), params),
-                    None => Effect::Launch(PLEX_APP.to_string()),
+                else {
+                    return vec![];
+                };
+                return vec![match self.card_destination(cards, item) {
+                    // Straight to the title where the app is known to accept it.
+                    CardDestination::Service(offer, app) => match &offer.title_params {
+                        Some(params) => Effect::LaunchTitle(app, params.clone()),
+                        None => Effect::Launch(app),
+                    },
+                    CardDestination::PlxNative(params) => {
+                        Effect::LaunchTitle(PLXNATIVE_APP.into(), params)
+                    }
+                    CardDestination::Plex => Effect::Launch(PLEX_APP.to_string()),
                 }];
             }
             Target::MoreApps => self.open_drawer(),
@@ -5085,6 +5096,15 @@ pub struct Spotlight {
     pub moving: Option<usize>,
     /// Cards whose showcase details were asked for, by key.
     pub details_asked: std::collections::HashSet<String>,
+}
+
+/// Where a Spotlight card opens.
+pub enum CardDestination<'a> {
+    /// One of the user's services, by its offer and the app's id.
+    Service(&'a crate::plex::Offer, String),
+    /// PlxNative, with its launch params.
+    PlxNative(serde_json::Value),
+    Plex,
 }
 
 /// `available` (id, title) in Lume's order, rearranged by `saved` (ids in the user's order).

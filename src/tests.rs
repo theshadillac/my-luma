@@ -5710,6 +5710,7 @@ fn the_showcase_fetches_the_chosen_cards_details_once_and_shows_them() {
         summary: String::new(),
         art_path: Some(format!("/art/{key}")),
         art: None,
+        ..Default::default()
     };
     let rows = vec![
         crate::plex::Row {
@@ -5817,6 +5818,59 @@ fn a_services_own_row_only_opens_that_service() {
     );
     // A service's row with a title not on it: a Plex title.
     assert_eq!(app(&row(Some("hulu"))), None);
+}
+
+#[test]
+fn discover_titles_on_the_users_server_open_in_plxnative() {
+    use crate::state::{CardDestination, PLXNATIVE_APP};
+    let mut state = ready();
+    let mut plxnative = state.inventory.apps[0].clone();
+    plxnative.id = PLXNATIVE_APP.into();
+    state.inventory.apps.push(plxnative);
+    let item = crate::plex::Item {
+        key: "5d9c084fec357c001f9ab4d8".into(),
+        library_key: Some("49104".into()),
+        offers: vec![crate::plex::Offer {
+            platform: "netflix".into(),
+            brand: Some("netflix"),
+            app_title: "Netflix",
+            logo: None,
+            title_params: None,
+        }],
+        ..Default::default()
+    };
+    let row = |service| crate::plex::Row {
+        id: "x".into(),
+        title: "X".into(),
+        service,
+        items: vec![item.clone()],
+    };
+    // In a general row, the user's own copy comes first.
+    let general = row(None);
+    assert!(matches!(
+        state.card_destination(&general, &general.items[0]),
+        CardDestination::PlxNative(params)
+            if params == serde_json::json!({"plex": {"ratingKey": "49104", "action": "open"}})
+    ));
+    // Trending on Netflix: Netflix.
+    let netflix = row(Some("netflix"));
+    assert!(matches!(
+        state.card_destination(&netflix, &netflix.items[0]),
+        CardDestination::Service(_, app) if app == "netflix"
+    ));
+    // Trending on Hulu, not on Hulu: the user's copy rather than Plex.
+    let hulu = row(Some("hulu"));
+    assert!(matches!(
+        state.card_destination(&hulu, &hulu.items[0]),
+        CardDestination::PlxNative(_)
+    ));
+    // Not on the user's server: services as before.
+    let mut elsewhere = row(None);
+    elsewhere.items[0].library_key = None;
+    assert!(matches!(
+        state.card_destination(&elsewhere, &elsewhere.items[0]),
+        CardDestination::Service(..)
+    ));
 }
 
 #[test]
