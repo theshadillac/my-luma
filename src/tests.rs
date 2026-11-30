@@ -5913,6 +5913,28 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
     state.direction(Direction::Left, &c);
     state.activate();
     assert_eq!(state.music_request.take(), Some(false));
+    // Quieter and louder, 10 % at a time, between 10 % and 100 %.
+    state.preferences.music_level = 0.5;
+    state.focus = Target::Music(3);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!((state.preferences.music_level - 0.4).abs() < 1e-6);
+    let draws = scene(&state).draw;
+    assert!(
+        draws
+            .iter()
+            .any(|draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "40 %"))
+    );
+    for _ in 0..8 {
+        state.activate();
+    }
+    assert!((state.preferences.music_level - 0.1).abs() < 1e-6);
+    let c = controls(&state);
+    state.direction(Direction::Right, &c);
+    assert_eq!(state.focus, Target::Music(4));
+    for _ in 0..12 {
+        state.activate();
+    }
+    assert!((state.preferences.music_level - 1.).abs() < 1e-6);
     // Up from the controls reaches the gear; Down from the gear comes back to them.
     state.focus = Target::Music(1);
     let c = controls(&state);
@@ -5949,7 +5971,7 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
     assert_eq!(state.focus, Target::MusicNote);
     // The gear in the controls opens the music settings.
     state.music_panel = true;
-    state.focus = Target::Music(3);
+    state.focus = Target::Music(5);
     state.activate();
     assert_eq!(state.page, crate::state::Page::Settings);
     assert_eq!(state.focus, Target::Setting(crate::state::MUSIC_ROW));

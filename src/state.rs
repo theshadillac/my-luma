@@ -2066,7 +2066,7 @@ impl State {
             Target::Music(index) => {
                 match direction {
                     Direction::Left if index > 0 => self.focus(Target::Music(index - 1), controls),
-                    Direction::Right if index < 3 => self.focus(Target::Music(index + 1), controls),
+                    Direction::Right if index < 5 => self.focus(Target::Music(index + 1), controls),
                     Direction::Left | Direction::Right => {}
                     Direction::Up if self.music_panel => {
                         self.music_panel = false;
@@ -4315,6 +4315,14 @@ impl State {
                 self.music_request = Some(index == 2);
             }
             Target::Music(1) => self.music_paused = !self.music_paused,
+            // Quieter and louder, 10 % at a time.
+            Target::Music(index @ (3 | 4)) => {
+                let steps = (self.preferences.music_level * 10.).round() as i32;
+                let steps = if index == 3 { steps - 1 } else { steps + 1 }.clamp(1, 10);
+                self.preferences.music_level = steps as f32 / 10.;
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
             Target::Music(_) => {
                 self.music_panel = false;
                 self.open(2);
@@ -4677,13 +4685,10 @@ impl State {
                         return vec![];
                     }
                     MUSIC_LEVEL_ROW => {
-                        // 25 %, 50 %, 75 %, 100 %, round again.
-                        let level = self.preferences.music_level;
-                        self.preferences.music_level = if level >= 0.99 {
-                            0.25
-                        } else {
-                            ((level * 4.).round() + 1.) / 4.
-                        };
+                        // 10 % to 100 % in steps of 10, round again.
+                        let steps = (self.preferences.music_level * 10.).round() as i32;
+                        self.preferences.music_level =
+                            if steps >= 10 { 1 } else { steps.max(0) + 1 } as f32 / 10.;
                     }
                     MUSIC_DISPLAY_ROW => {
                         self.preferences.music_display = match self.preferences.music_display {

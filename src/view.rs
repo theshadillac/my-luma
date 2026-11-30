@@ -2062,7 +2062,7 @@ fn music_line(
         && !now.station.is_empty()
     {
         let style = text(17., 500, 0.);
-        let label = ellipsize(assets, &now.station, style, width * 0.5);
+        let label = ellipsize(assets, &now.station, style, (width - 360.).max(80.));
         let label_width = assets.width(&label, style);
         shaded(
             out,
@@ -2072,7 +2072,7 @@ fn music_line(
             0.6,
         );
     }
-    // Back, play or pause, next, settings.
+    // Back, play or pause, next; quieter, the level, louder; settings.
     let icons = [
         "music-back",
         if state.music_paused {
@@ -2081,15 +2081,28 @@ fn music_line(
             "music-pause"
         },
         "music-next",
+        "volume-down",
+        "volume-up",
         "gear",
     ];
+    let offsets = [0., 46., 92., 150., 242., 300.];
+    let level = format!("{} %", (state.preferences.music_level * 100.).round());
+    let level_style = text(17., 500, 0.);
+    let level_width = assets.width(&level, level_style);
+    shaded(
+        out,
+        &level,
+        Rect::new(
+            x - 6. + 216. - level_width / 2.,
+            y + 52.,
+            level_width + 2.,
+            24.,
+        ),
+        level_style,
+        0.75,
+    );
     for (index, icon) in icons.iter().enumerate() {
-        let button = Rect::new(
-            x - 6. + index as f32 * 46. + if index == 3 { 10. } else { 0. },
-            y + 44.,
-            40.,
-            40.,
-        );
+        let button = Rect::new(x - 6. + offsets[index], y + 44., 40., 40.);
         let focused = interactive && state.focus == Target::Music(index) && !state.pointer;
         let hovered = interactive && state.pointer && state.hover == Some(Target::Music(index));
         if focused || hovered {
@@ -2100,7 +2113,7 @@ fn music_line(
         } else {
             c(0xffffff, 0.85 * opacity)
         };
-        let size = if index == 3 { 20. } else { 18. };
+        let size = if index >= 3 { 20. } else { 18. };
         out.icon(
             assets,
             icon,
