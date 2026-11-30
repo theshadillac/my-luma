@@ -2979,7 +2979,11 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
         };
         let column = spot.columns.get(row_index).copied().unwrap_or(0);
         let first = column.saturating_sub(SPOTLIGHT_STEADY);
-        if top > 1080. || top + SPOTLIGHT_ROW_PITCH < clip_top {
+        // In the showcase, rows above the chosen one are hidden behind it, captions too.
+        if top > 1080.
+            || top + SPOTLIGHT_ROW_PITCH < clip_top
+            || (showcase && row_index < chosen_row)
+        {
             // Off screen: not drawn, but its cards stay focusable, so Up and Down reach them
             // and scrolling brings them into view.
             for index in first..row.items.len() {
@@ -3029,7 +3033,7 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
             // logo hasn't arrived).
             let badge = Rect::new(rect.x + w - 54., rect.y + 10., 44., 44.);
             let offer_logo = state
-                .card_offer(item)
+                .card_offer(row, item)
                 .and_then(|(offer, _)| offer.logo.as_ref());
             let plxnative = (offer_logo.is_none() && state.plxnative_params(row, item).is_some())
                 .then(|| {

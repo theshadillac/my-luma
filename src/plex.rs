@@ -165,6 +165,32 @@ fn row(id: &str, title: &str, service: Option<&'static str>, items: Vec<Item>) -
 }
 
 /// Plex's service names, as Lume's brands (whose apps a card can open).
+/// A service Lume can open, from Plex's name for it: its rank (Stephen's services first, in
+/// his order; then the other services Lume knows, for their own trending rows), Lume brand and
+/// app title.
+fn service_of(platform: &str) -> Option<(usize, Option<&'static str>, &'static str)> {
+    if let Some((rank, (_, brand, title))) = SERVICES
+        .iter()
+        .enumerate()
+        .find(|(_, (names, _, _))| names.contains(&platform))
+    {
+        return Some((rank, *brand, title));
+    }
+    let brand = service_brand(platform)?;
+    let rank = OTHER_SERVICES.iter().position(|other| *other == brand)?;
+    let title = crate::branding::for_key(brand)?.title;
+    Some((SERVICES.len() + rank, Some(brand), title))
+}
+
+/// Services Stephen doesn't use day to day, kept for their own trending rows.
+const OTHER_SERVICES: [&str; 5] = [
+    "peacock",
+    "hulu",
+    "paramount-plus",
+    "hbo-max",
+    "crunchyroll",
+];
+
 fn service_brand(platform: &str) -> Option<&'static str> {
     Some(match platform {
         "amazon-prime-video" => "prime-video",
@@ -446,9 +472,7 @@ impl Client {
     /// One remembered service as an Offer, saving its logo the first time.
     fn offer(&self, entry: &Value, logos: &Path) -> Option<Offer> {
         let platform = entry["platform"].as_str()?;
-        let (_, brand, app_title) = SERVICES
-            .iter()
-            .find(|(names, _, _)| names.contains(&platform))?;
+        let (_, brand, app_title) = service_of(platform)?;
         let file = logos.join(format!("{platform}.png"));
         if !file.exists()
             && let Some(url) = entry["logo"].as_str()
@@ -458,7 +482,7 @@ impl Client {
         }
         Some(Offer {
             platform: platform.to_owned(),
-            brand: *brand,
+            brand,
             app_title,
             logo: file.exists().then_some(file),
             title_params: entry["web"]
@@ -978,10 +1002,7 @@ fn offer_entries(reply: &Value) -> Vec<Value> {
         let Some(platform) = offer["platform"].as_str() else {
             continue;
         };
-        let Some(rank) = SERVICES
-            .iter()
-            .position(|(names, _, _)| names.contains(&platform))
-        else {
+        let Some((rank, _, _)) = service_of(platform) else {
             continue;
         };
         let web = offer["platformInfo"]["web"]["url"]

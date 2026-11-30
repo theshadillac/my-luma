@@ -5527,7 +5527,9 @@ fn spotlight_tabs_sit_above_the_drawer_and_load_plex_rows() {
             logo: None,
             title_params: None,
         };
+    // (A row of no particular service: the networks' row only takes networks.)
     let mut rows = state.spotlight.rows.clone();
+    rows[2].service = None;
     rows[2].items[0].offers = vec![
         offer("britbox", None, "BritBox"),
         offer("netflix", Some("netflix"), "Netflix"),
@@ -5754,10 +5756,67 @@ fn the_showcase_fetches_the_chosen_cards_details_once_and_shows_them() {
             if path.ends_with("art-1.jpg") && rect.w == 1920.)));
     assert!(draws.iter().any(|draw| matches!(draw,
         crate::renderer::Draw::Text(value, ..) if value == "The story.")));
+    // On the second row, the first row is hidden behind the showcase, captions and all.
+    state.focus = Target::SpotlightCard(1, 0);
+    let draws = scene(&state).draw;
+    assert!(!draws.iter().any(|draw| matches!(draw,
+        crate::renderer::Draw::Text(value, ..) if value == "Title 2")));
+    assert!(draws.iter().any(|draw| matches!(draw,
+        crate::renderer::Draw::Text(value, ..) if value == "Title 4")));
     // Off: nothing is fetched.
     state.preferences.spotlight_showcase = false;
     state.spotlight.details_asked.clear();
     assert!(state.take_spotlight_details().is_empty());
+}
+
+#[test]
+fn a_services_own_row_only_opens_that_service() {
+    let mut state = ready();
+    let offer =
+        |platform: &str, brand: Option<&'static str>, app_title: &'static str| crate::plex::Offer {
+            platform: platform.into(),
+            brand,
+            app_title,
+            logo: None,
+            title_params: None,
+        };
+    let mut peacock = state.inventory.apps[0].clone();
+    peacock.id = "com.peacocktv.peacock".into();
+    peacock.title = "Peacock".into();
+    let mut youtube_tv = state.inventory.apps[0].clone();
+    youtube_tv.id = "youtube.leanback.ytv.v1".into();
+    youtube_tv.title = "YouTube TV".into();
+    state.inventory.apps.extend([peacock, youtube_tv]);
+    let item = crate::plex::Item {
+        key: "5d9c08742192ba001f311a5d".into(),
+        offers: vec![
+            offer("netflix", Some("netflix"), "Netflix"),
+            offer("peacock", Some("peacock"), "Peacock"),
+            offer("nbc", None, "YouTube TV"),
+        ],
+        ..Default::default()
+    };
+    let row = |service| crate::plex::Row {
+        id: "x".into(),
+        title: "X".into(),
+        service,
+        items: vec![item.clone()],
+    };
+    let app = |row: &crate::plex::Row| state.card_offer(row, &row.items[0]).map(|(_, app)| app);
+    // Anywhere else, the best of the user's services.
+    assert_eq!(app(&row(None)).as_deref(), Some("netflix"));
+    // Trending on Peacock: Peacock only.
+    assert_eq!(
+        app(&row(Some("peacock"))).as_deref(),
+        Some("com.peacocktv.peacock")
+    );
+    // The networks' row: the network, through YouTube TV.
+    assert_eq!(
+        app(&row(Some(crate::plex::YOUTUBE_TV))).as_deref(),
+        Some("youtube.leanback.ytv.v1")
+    );
+    // A service's row with a title not on it: a Plex title.
+    assert_eq!(app(&row(Some("hulu"))), None);
 }
 
 #[test]

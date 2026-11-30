@@ -1885,26 +1885,36 @@ impl State {
     }
 
     /// The first of a card's services whose app is installed, with that app's id.
+    /// In a service's own row (Trending on Peacock, the networks' row) only that service counts:
+    /// a title not on it opens as a Plex title.
     pub fn card_offer<'a>(
         &self,
+        row: &crate::plex::Row,
         item: &'a crate::plex::Item,
     ) -> Option<(&'a crate::plex::Offer, String)> {
-        item.offers.iter().find_map(|offer| {
-            let installed = |id: &str| self.inventory.apps.iter().any(|app| app.id == id);
-            offer
-                .brand
-                .and_then(crate::branding::for_key)
-                .and_then(|brand| brand.ids.iter().find(|id| installed(id)))
-                .map(|id| (*id).to_string())
-                .or_else(|| {
-                    self.inventory
-                        .apps
-                        .iter()
-                        .find(|app| app.title.trim().eq_ignore_ascii_case(offer.app_title))
-                        .map(|app| app.id.clone())
-                })
-                .map(|app| (offer, app))
-        })
+        item.offers
+            .iter()
+            .filter(|offer| match row.service {
+                Some(crate::plex::YOUTUBE_TV) => offer.app_title == "YouTube TV",
+                Some(service) => offer.brand == Some(service),
+                None => true,
+            })
+            .find_map(|offer| {
+                let installed = |id: &str| self.inventory.apps.iter().any(|app| app.id == id);
+                offer
+                    .brand
+                    .and_then(crate::branding::for_key)
+                    .and_then(|brand| brand.ids.iter().find(|id| installed(id)))
+                    .map(|id| (*id).to_string())
+                    .or_else(|| {
+                        self.inventory
+                            .apps
+                            .iter()
+                            .find(|app| app.title.trim().eq_ignore_ascii_case(offer.app_title))
+                            .map(|app| app.id.clone())
+                    })
+                    .map(|app| (offer, app))
+            })
     }
 
     pub fn spotlight_loaded(&mut self, result: Result<Vec<crate::plex::Row>, String>) {
@@ -4041,8 +4051,8 @@ impl State {
                     .spotlight
                     .rows
                     .get(row)
-                    .and_then(|row| row.items.get(column))
-                    .and_then(|item| self.card_offer(item))
+                    .and_then(|row| row.items.get(column).map(|item| (row, item)))
+                    .and_then(|(row, item)| self.card_offer(row, item))
                 {
                     // Straight to the title where the app is known to accept it.
                     return vec![match &offer.title_params {
