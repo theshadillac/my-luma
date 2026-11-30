@@ -490,6 +490,7 @@ impl Client {
             if !file.exists()
                 && let Some(path) = &item.poster_path
                 && let Ok(bytes) = self.poster(server.as_deref(), token.as_deref(), path)
+                && is_image(&bytes)
             {
                 let _ = std::fs::write(&file, bytes);
             }
@@ -1106,6 +1107,16 @@ fn discover_hubs(home: &Value) -> Vec<Hub> {
     rows
 }
 
+/// Whether downloaded bytes are a picture Lume can show (JPEG, PNG or WebP), so an error page
+/// or a cut-off download is never kept as a poster.
+fn is_image(bytes: &[u8]) -> bool {
+    bytes.len() > 64
+        && (bytes.starts_with(&[0xff, 0xd8, 0xff])
+            || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")))
+        && (bytes.len() as u64) < POSTER_LIMIT
+}
+
 /// One of the user's music playlists.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Playlist {
@@ -1464,6 +1475,37 @@ fn gdm_port(reply: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_real_pictures_are_kept_as_posters() {
+        let mut png = Vec::new();
+        image::RgbImage::new(4, 6)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(is_image(&png));
+        let mut jpeg = Vec::new();
+        image::RgbImage::new(4, 6)
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        assert!(is_image(&jpeg));
+        assert!(!is_image(
+            b"<html><body>Unauthorized</body></html> and some more text to pad it"
+        ));
+        assert!(!is_image(&[0xff, 0xd8, 0xff]));
+        // A PNG saved under a .jpg name still opens, read by what it holds (as the screen does).
+        let file = std::env::temp_dir().join(format!("lume-poster-{}.jpg", std::process::id()));
+        std::fs::write(&file, &png).unwrap();
+        let opened = image::ImageReader::open(&file)
+            .and_then(|reader| reader.with_guessed_format())
+            .map_err(image::ImageError::IoError)
+            .and_then(|reader| reader.decode())
+            .unwrap();
+        assert_eq!((opened.width(), opened.height()), (4, 6));
+        let _ = std::fs::remove_file(file);
+    }
     use serde_json::json;
 
     #[test]

@@ -1039,14 +1039,21 @@ impl Renderer {
         let entry = self
             .textures
             .entry(path.clone())
-            .or_insert_with(|| match image::open(&path) {
-                Ok(image) => {
-                    let image = image.into_rgba8();
-                    Some(texture(image.width(), image.height(), image.as_raw()))
-                }
-                Err(error) => {
-                    eprintln!("Artwork {path}: {error}");
-                    None
+            // By what the file holds, not its name: Plex sends some posters as PNG.
+            .or_insert_with(|| {
+                match image::ImageReader::open(&path)
+                    .and_then(|reader| reader.with_guessed_format())
+                    .map_err(image::ImageError::IoError)
+                    .and_then(|reader| reader.decode())
+                {
+                    Ok(image) => {
+                        let image = image.into_rgba8();
+                        Some(texture(image.width(), image.height(), image.as_raw()))
+                    }
+                    Err(error) => {
+                        eprintln!("Artwork {path}: {error}");
+                        None
+                    }
                 }
             });
         if loaded {
