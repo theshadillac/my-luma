@@ -6250,3 +6250,102 @@ fn the_music_source_dropdown_picks_a_source_on_home() {
     }
     assert_eq!(state.focus, Target::Music(5));
 }
+
+#[test]
+fn holding_ok_on_a_spotlight_title_requests_it_from_seerr() {
+    use crate::seerr::{Info, Status};
+    use crate::state::{Overlay, SeerrAsk, SeerrPhase};
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.spotlight_open = true;
+    let discover = "5d77682954f42c001f8c2a6b";
+    let item = |key: &str, title: &str| crate::plex::Item {
+        key: key.into(),
+        title: title.into(),
+        ..Default::default()
+    };
+    state.spotlight_loaded(Ok(vec![crate::plex::Row {
+        id: "a".into(),
+        title: "A".into(),
+        service: None,
+        items: vec![
+            item(discover, "Love Actually"),
+            item("42464", "White Magic"),
+        ],
+    }]));
+    state.page = crate::state::Page::Apps;
+    // A title in the library just says so.
+    state.focus = Target::SpotlightCard(0, 1);
+    state.hold();
+    assert!(matches!(state.overlay, Some(Overlay::Seerr { .. })));
+    assert_eq!(state.seerr.as_ref().unwrap().phase, SeerrPhase::Owned);
+    assert!(state.take_seerr_asks().is_empty());
+    assert_eq!(state.activate(), vec![]);
+    assert!(state.overlay.is_none());
+    assert_eq!(state.focus, Target::SpotlightCard(0, 1));
+    // One from Discover is looked up in Seerr.
+    state.focus = Target::SpotlightCard(0, 0);
+    state.hold();
+    assert_eq!(
+        state.take_seerr_asks(),
+        vec![SeerrAsk::Info(discover.into())]
+    );
+    assert_eq!(state.seerr.as_ref().unwrap().phase, SeerrPhase::Checking);
+    // A show not yet requested offers its latest season or all of them.
+    state.seerr_info(
+        discover,
+        Ok(Info {
+            show: true,
+            tmdb: 508,
+            status: Status::New,
+            seasons: vec![1, 2, 3],
+        }),
+    );
+    let draws = scene(&state).draw;
+    assert!(draws.iter().any(
+        |draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "Request season 3")
+    ));
+    assert!(draws.iter().any(
+        |draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "Request all seasons")
+    ));
+    assert_eq!(state.focus, Target::SeerrAction(0));
+    state.activate();
+    assert_eq!(
+        state.take_seerr_asks(),
+        vec![SeerrAsk::Request(discover.into(), true, 508, Some(vec![3]))]
+    );
+    assert_eq!(state.seerr.as_ref().unwrap().phase, SeerrPhase::Sending);
+    state.seerr_requested(discover, Ok(()));
+    assert!(matches!(
+        state.seerr.as_ref().unwrap().phase,
+        SeerrPhase::Sent(_)
+    ));
+    // Only Close is left; Back closes too, back on the card.
+    assert_eq!(
+        state.seerr_actions(),
+        vec![crate::state::SeerrAction::Close]
+    );
+    state.back();
+    assert!(state.overlay.is_none() && state.seerr.is_none());
+    assert_eq!(state.focus, Target::SpotlightCard(0, 0));
+    // A movie already requested offers nothing to request; a late answer for a closed panel
+    // changes nothing.
+    state.hold();
+    state.take_seerr_asks();
+    state.seerr_info(
+        discover,
+        Ok(Info {
+            show: false,
+            tmdb: 508,
+            status: Status::Requested,
+            seasons: vec![],
+        }),
+    );
+    assert_eq!(
+        state.seerr_actions(),
+        vec![crate::state::SeerrAction::Close]
+    );
+    state.back();
+    state.seerr_requested(discover, Ok(()));
+    assert!(state.seerr.is_none());
+}

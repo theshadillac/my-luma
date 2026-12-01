@@ -723,7 +723,8 @@ pub fn scene_with_pill(
         | Overlay::Inputs
         | Overlay::Quick
         | Overlay::WallpaperUpload
-        | Overlay::TileEditor),
+        | Overlay::TileEditor
+        | Overlay::Seerr { .. }),
     ) = &state.overlay
     {
         let anchor = match overlay {
@@ -787,6 +788,7 @@ pub fn scene_with_pill(
             Overlay::Quick => quick_panel(&mut out, state, assets),
             Overlay::WallpaperUpload => wallpaper_upload(&mut out, state, assets),
             Overlay::TileEditor => tile_editor(&mut out, state, assets),
+            Overlay::Seerr { .. } => seerr_panel(&mut out, state, assets),
             Overlay::SystemKeyboard | Overlay::Recents { .. } => {}
         }
         if !matches!(
@@ -6097,6 +6099,101 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
             (opened.elapsed().as_secs_f32() / 0.12).min(1.),
             1.,
         );
+    }
+}
+
+/// The Seerr panel: the title, what Seerr knows of it, and what can be requested.
+fn seerr_panel(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::state::{SeerrAction, SeerrPhase};
+    let Some(panel_state) = &state.seerr else {
+        return;
+    };
+    let language = state.preferences.language;
+    let status = match &panel_state.phase {
+        SeerrPhase::Owned => language.t("seerrOwned").to_owned(),
+        SeerrPhase::Checking => language.t("seerrChecking").to_owned(),
+        SeerrPhase::Ready(info) => language
+            .t(match info.status {
+                crate::seerr::Status::New => "seerrNew",
+                crate::seerr::Status::Requested => "seerrRequested",
+                crate::seerr::Status::Partly => "seerrPartly",
+                crate::seerr::Status::Available => "seerrAvailable",
+            })
+            .to_owned(),
+        SeerrPhase::Sending => language.t("seerrSending").to_owned(),
+        SeerrPhase::Sent(message) | SeerrPhase::Failed(message) => message.clone(),
+    };
+    let actions = state.seerr_actions();
+    let title_style = text(25.6, 700, -0.02);
+    let body_style = text(19.2, 500, -0.01).leading(1.45);
+    let body_height = assets.lines(&status, body_style, 568.).clamp(1, 4) as f32 * 27.8;
+    let height = 36. + 34. + 14. + body_height + 28. + actions.len() as f32 * 80. + 16.;
+    let panel = Rect::new(640., (1080. - height) / 2., 640., height);
+    out.modal = Some(panel);
+    out.shadow(panel, 28., 100., 24., 0.47);
+    out.draw.push(Draw::RoundedGradient(
+        panel,
+        28.,
+        c(0x34383b, 0.98),
+        c(0x24282d, 0.99),
+    ));
+    out.border(panel, 28., 1., c(0xffffff, 0.12));
+    let title = ellipsize(assets, &panel_state.title, title_style, 568.);
+    out.text(
+        &title,
+        Rect::new(panel.x + 36., panel.y + 36., 568., 34.),
+        title_style,
+        c(0xffffff, 0.96),
+        false,
+    );
+    out.text(
+        &status,
+        Rect::new(panel.x + 36., panel.y + 84., 568., body_height),
+        body_style,
+        c(0xf5f5f5, 0.72),
+        false,
+    );
+    let first_y = panel.y + 84. + body_height + 28.;
+    for (index, action) in actions.iter().enumerate() {
+        let rect = Rect::new(
+            panel.x + 28.,
+            first_y + index as f32 * 80.,
+            panel.w - 56.,
+            68.,
+        );
+        let target = Target::SeerrAction(index);
+        let focused = state.focus == target;
+        let label = match action {
+            SeerrAction::Movie => language.t("seerrRequest").to_owned(),
+            SeerrAction::Latest(season) => {
+                language.format("seerrRequestSeason", &[("season", &season.to_string())])
+            }
+            SeerrAction::All => language.t("seerrRequestAll").to_owned(),
+            SeerrAction::Close => language.t("close").to_owned(),
+        };
+        let primary = !matches!(action, SeerrAction::Close);
+        out.shape(
+            rect,
+            14.,
+            if primary {
+                c(0x3d7be0, if focused { 1. } else { 0.3 })
+            } else {
+                c(0xffffff, if focused { 0.96 } else { 0.10 })
+            },
+        );
+        let label_style = text(20.8, 600, -0.02);
+        out.text(
+            &label,
+            Rect::new(rect.x + 20., rect.y + 20., rect.w - 40., 28.),
+            label_style,
+            if focused && !primary {
+                c(0x2c2c2c, 1.)
+            } else {
+                c(0xffffff, 0.96)
+            },
+            true,
+        );
+        out.control(target, rect, false);
     }
 }
 

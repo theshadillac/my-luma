@@ -11,6 +11,7 @@
     <script type="module" src="unsplash.js"></script>
     <script type="module" src="settings.js"></script>
     <script type="module" src="plex.js"></script>
+    <script type="module" src="seerr.js"></script>
   </head>
   <body>
     <main>
@@ -163,6 +164,33 @@
           <button type="submit">Save token</button>
         </form>
         <button type="button" id="plex-forget" class="link" hidden>Remove Plex token</button>
+      </details>
+      <details class="backup" id="seerr">
+        <summary>Spotlight: Seerr requests</summary>
+        <p id="seerr-state">
+          Hold OK on a Spotlight title that isn't in your library to request it from Seerr. Enter
+          Seerr's address and an API key (Seerr → Settings → General); the key is saved on the TV
+          only and never shown again.
+        </p>
+        <form id="seerr-form" class="unsplash-key">
+          <input
+            id="seerr-server"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            inputmode="url"
+            placeholder="Seerr address, like 10.0.0.15:5055"
+          />
+          <input
+            id="seerr-key"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Seerr API key"
+          />
+          <button type="submit">Save</button>
+        </form>
+        <button type="button" id="seerr-forget" class="link" hidden>Remove Seerr key</button>
       </details>
       <details class="backup" id="backup">
         <summary>Settings backup</summary>

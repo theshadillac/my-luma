@@ -658,6 +658,23 @@ impl Client {
         Ok(bytes)
     }
 
+    /// What Seerr needs to request a Discover title: whether it's a show, and its TMDB id.
+    pub fn tmdb(&mut self, key: &str) -> Result<(bool, u64), String> {
+        if !discover_key(key) {
+            return Err("Only titles from Plex Discover can be requested".into());
+        }
+        let token = self
+            .token()
+            .ok_or("Add your Plex token on the phone page first")?;
+        let reply = self.get_json(
+            &discover_base(),
+            &token,
+            &format!("/library/metadata/{key}"),
+        )?;
+        tmdb_of(&reply["MediaContainer"]["Metadata"][0])
+            .ok_or_else(|| "Plex doesn't know this title's TMDB id".into())
+    }
+
     /// The showcase's details for one card: its description (Discover lists leave it out) and
     /// its background art, saved in `art_dir` (the newest 60 kept).
     pub fn details(
@@ -1195,6 +1212,21 @@ fn keep_recent(deck: &mut Value, now: u64) {
 /// Whether a key names an item on the user's own server (a number), not a Discover title.
 pub fn library_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 20 && key.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A title's kind (true for a show) and TMDB id, from its Plex metadata.
+fn tmdb_of(metadata: &Value) -> Option<(bool, u64)> {
+    let show = match metadata["type"].as_str()? {
+        "show" => true,
+        "movie" => false,
+        _ => return None,
+    };
+    let id = metadata["Guid"]
+        .as_array()?
+        .iter()
+        .filter_map(|guid| guid["id"].as_str()?.strip_prefix("tmdb://")?.parse().ok())
+        .next()?;
+    Some((show, id))
 }
 
 /// Discover's ids are 24 hex digits; the home server's are numbers.

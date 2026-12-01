@@ -282,6 +282,8 @@ pub enum Target {
     SpotlightRowItem(usize),
     /// A row of the music source dropdown on Home.
     MusicSourceItem(usize),
+    /// A button of the Seerr panel.
+    SeerrAction(usize),
     /// The music controls: 0 back, 1 play or pause, 2 next, 3 music settings.
     Music(usize),
     /// The note by the gear (Music display: Note only): opens the music controls.
@@ -408,6 +410,47 @@ pub enum Overlay {
         id: String,
         restore: Target,
     },
+    /// Requesting a Spotlight title from Seerr.
+    Seerr {
+        restore: Target,
+    },
+}
+
+/// The Seerr panel for one Spotlight title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeerrPanel {
+    /// The title's Discover key.
+    pub key: String,
+    pub title: String,
+    pub phase: SeerrPhase,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SeerrPhase {
+    /// In the user's library already.
+    Owned,
+    Checking,
+    Ready(crate::seerr::Info),
+    Sending,
+    /// Requested; the message says what.
+    Sent(String),
+    Failed(String),
+}
+
+/// What a Seerr panel button does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SeerrAction {
+    Movie,
+    Latest(u32),
+    All,
+    Close,
+}
+
+/// Work for the background worker, from the Seerr panel.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SeerrAsk {
+    Info(String),
+    Request(String, bool, u64, Option<Vec<u32>>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -565,6 +608,10 @@ pub struct State {
     pub music_panel: bool,
     /// The music source dropdown is open under the music controls.
     pub music_sources_open: bool,
+    /// The Seerr panel, while open.
+    pub seerr: Option<SeerrPanel>,
+    /// Work the Seerr panel asked for, for the main loop to pass on.
+    seerr_asks: Vec<SeerrAsk>,
     pub music_request: Option<bool>,
     /// The user's Plex music playlists, once asked for (or why they couldn't be listed).
     pub music_playlists: Option<Result<Vec<crate::plex::Playlist>, String>>,
@@ -629,6 +676,8 @@ impl State {
             music_paused: false,
             music_panel: false,
             music_sources_open: false,
+            seerr: None,
+            seerr_asks: Vec::new(),
             music_request: None,
             music_playlists: None,
             music_playlists_wanted: false,
@@ -2207,6 +2256,103 @@ impl State {
                 crate::music::station(id).map_or_else(String::new, |(name, _)| name.to_owned())
             }
         }
+    }
+
+    /// Opens the Seerr panel for a Spotlight card: titles not in the library are looked up in
+    /// Seerr, so they can be requested.
+    fn open_seerr(&mut self, row: usize, column: usize) {
+        let Some(item) = self
+            .spotlight
+            .rows
+            .get(row)
+            .and_then(|cards| cards.items.get(column))
+        else {
+            return;
+        };
+        let owned = crate::plex::library_key(&item.key) || item.library_key.is_some();
+        let phase = if owned {
+            SeerrPhase::Owned
+        } else {
+            self.seerr_asks.push(SeerrAsk::Info(item.key.clone()));
+            SeerrPhase::Checking
+        };
+        self.seerr = Some(SeerrPanel {
+            key: item.key.clone(),
+            title: item.title.clone(),
+            phase,
+        });
+        self.overlay = Some(Overlay::Seerr {
+            restore: self.focus.clone(),
+        });
+        self.focus = Target::SeerrAction(0);
+        self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+        self.dirty = true;
+    }
+
+    /// The Seerr panel's buttons, for what Seerr said: request a movie, or a show's latest or
+    /// every season, then Close.
+    pub fn seerr_actions(&self) -> Vec<SeerrAction> {
+        let mut actions = Vec::new();
+        if let Some(SeerrPanel {
+            phase: SeerrPhase::Ready(info),
+            ..
+        }) = &self.seerr
+        {
+            let open = match info.status {
+                crate::seerr::Status::New => true,
+                crate::seerr::Status::Partly => info.show,
+                _ => false,
+            };
+            if open && info.show {
+                if let Some(latest) = info.seasons.last() {
+                    actions.push(SeerrAction::Latest(*latest));
+                }
+                actions.push(SeerrAction::All);
+            } else if open {
+                actions.push(SeerrAction::Movie);
+            }
+        }
+        actions.push(SeerrAction::Close);
+        actions
+    }
+
+    /// Work for the background worker, once.
+    pub fn take_seerr_asks(&mut self) -> Vec<SeerrAsk> {
+        std::mem::take(&mut self.seerr_asks)
+    }
+
+    /// Seerr answered about a title: the panel shows what can be done, if it is still open.
+    pub fn seerr_info(&mut self, key: &str, info: Result<crate::seerr::Info, String>) {
+        if let Some(panel) = self.seerr.as_mut().filter(|panel| panel.key == key) {
+            panel.phase = match info {
+                Ok(info) => SeerrPhase::Ready(info),
+                Err(error) => SeerrPhase::Failed(error),
+            };
+            self.focus = Target::SeerrAction(0);
+            self.dirty = true;
+        }
+    }
+
+    /// Seerr took (or refused) a request.
+    pub fn seerr_requested(&mut self, key: &str, sent: Result<(), String>) {
+        let language = self.preferences.language;
+        if let Some(panel) = self.seerr.as_mut().filter(|panel| panel.key == key) {
+            panel.phase = match sent {
+                Ok(()) => SeerrPhase::Sent(language.t("seerrSent").to_owned()),
+                Err(error) => SeerrPhase::Failed(error),
+            };
+            self.focus = Target::SeerrAction(0);
+            self.dirty = true;
+        }
+    }
+
+    fn close_seerr(&mut self) {
+        if let Some(Overlay::Seerr { restore }) = self.overlay.take() {
+            self.focus = restore;
+        }
+        self.seerr = None;
+        self.panel_started = None;
+        self.dirty = true;
     }
 
     /// Opens the music source dropdown under the music controls, on the source playing.
@@ -3885,6 +4031,10 @@ impl State {
         if self.overlay.is_some() || self.moving.is_some() {
             return;
         }
+        if let Target::SpotlightCard(row, column) = self.focus {
+            self.open_seerr(row, column);
+            return;
+        }
         if let Target::Background(index) = self.focus {
             if let Some(id) = self.background_id(index).map(str::to_owned) {
                 self.overlay = Some(Overlay::BackgroundOptions {
@@ -4376,6 +4526,30 @@ impl State {
             }
             Target::Music(1) => self.music_paused = !self.music_paused,
             Target::Music(5) => self.open_music_sources(),
+            Target::SeerrAction(index) => {
+                let action = self.seerr_actions().get(index).copied();
+                let Some(panel) = self.seerr.as_mut() else {
+                    return vec![];
+                };
+                let SeerrPhase::Ready(info) = &panel.phase else {
+                    self.close_seerr();
+                    return vec![];
+                };
+                let (show, tmdb) = (info.show, info.tmdb);
+                let seasons = match action {
+                    Some(SeerrAction::Movie | SeerrAction::All) => None,
+                    Some(SeerrAction::Latest(season)) => Some(vec![season]),
+                    _ => {
+                        self.close_seerr();
+                        return vec![];
+                    }
+                };
+                self.seerr_asks
+                    .push(SeerrAsk::Request(panel.key.clone(), show, tmdb, seasons));
+                panel.phase = SeerrPhase::Sending;
+                self.focus = Target::SeerrAction(0);
+                self.dirty = true;
+            }
             Target::MusicSourceItem(index) => {
                 let Some((Some(source), _, _)) = self.music_sources().into_iter().nth(index) else {
                     return vec![];
@@ -5353,6 +5527,10 @@ impl State {
         if self.music_panel {
             self.music_panel = false;
             self.focus = Target::MusicNote;
+            return vec![];
+        }
+        if matches!(self.overlay, Some(Overlay::Seerr { .. })) {
+            self.close_seerr();
             return vec![];
         }
         if let Some(overlay) = self.overlay.take() {

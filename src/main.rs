@@ -28,6 +28,7 @@ mod renderer;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
 mod sdl_events;
+mod seerr;
 mod state;
 mod storage;
 mod text_rendering;
@@ -1203,6 +1204,8 @@ fn run() -> Result<(), String> {
                     state.spotlight_details(&key, summary, art)
                 }
                 wallpapers::Event::MusicPlaylists(result) => state.music_playlists_loaded(result),
+                wallpapers::Event::SeerrInfo(key, info) => state.seerr_info(&key, info),
+                wallpapers::Event::SeerrRequested(key, sent) => state.seerr_requested(&key, sent),
                 wallpapers::Event::SuggestionAdded(id, result) => {
                     state.suggestion_added(&id, result)
                 }
@@ -1268,6 +1271,14 @@ fn run() -> Result<(), String> {
         }
         if state.take_music_playlists() {
             wallpaper_service.music_playlists();
+        }
+        for ask in state.take_seerr_asks() {
+            match ask {
+                state::SeerrAsk::Info(key) => wallpaper_service.seerr_info(key),
+                state::SeerrAsk::Request(key, show, tmdb, seasons) => {
+                    wallpaper_service.seerr_request(key, show, tmdb, seasons)
+                }
+            }
         }
         for (key, art_path, need_summary) in state.take_spotlight_details() {
             wallpaper_service.spotlight_details(key, art_path, need_summary);

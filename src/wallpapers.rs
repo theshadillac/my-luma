@@ -115,6 +115,10 @@ pub enum Event {
     SpotlightDetails(String, Option<String>, Option<PathBuf>),
     /// The user's Plex music playlists, for the music source chooser (or why not).
     MusicPlaylists(Result<Vec<crate::plex::Playlist>, String>),
+    /// What Seerr knows of a Spotlight title (by its key), or why it can't say.
+    SeerrInfo(String, Result<crate::seerr::Info, String>),
+    /// A Seerr request was sent for a title (by its key), or why it wasn't.
+    SeerrRequested(String, Result<(), String>),
 }
 
 enum Command {
@@ -137,6 +141,11 @@ enum Command {
     SpotlightDetails(String, Option<String>, bool),
     /// List the user's Plex music playlists.
     MusicPlaylists,
+    /// Ask Seerr about a Spotlight title (by its Discover key).
+    SeerrInfo(String),
+    /// Request a title from Seerr: its key, whether it's a show, its TMDB id and the seasons
+    /// (none for all).
+    SeerrRequest(String, bool, u64, Option<Vec<u32>>),
 }
 
 pub struct Service {
@@ -231,6 +240,18 @@ impl Service {
         let _ = self
             .wake
             .send(Command::SpotlightDetails(key, art_path, need_summary));
+    }
+
+    /// Asks Seerr about a Spotlight title; answered by `Event::SeerrInfo`.
+    pub fn seerr_info(&self, key: String) {
+        let _ = self.wake.send(Command::SeerrInfo(key));
+    }
+
+    /// Requests a title from Seerr; answered by `Event::SeerrRequested`.
+    pub fn seerr_request(&self, key: String, show: bool, tmdb: u64, seasons: Option<Vec<u32>>) {
+        let _ = self
+            .wake
+            .send(Command::SeerrRequest(key, show, tmdb, seasons));
     }
 
     /// Lists the user's Plex music playlists; answered by `Event::MusicPlaylists`.
@@ -722,6 +743,7 @@ fn worker(
     ready.unsplash.store(unsplash.has_key(), Ordering::Release);
     ready.plex.store(plex.has_token(), Ordering::Release);
     let posters = directory.parent().unwrap_or(directory).join("spotlight");
+    let seerr = crate::seerr::Seerr::new(directory.parent().unwrap_or(directory));
     if sender.send(Event::Catalog(catalog(directory))).is_err() {
         return;
     }
@@ -777,6 +799,16 @@ fn worker(
                 .is_ok()
         }
         Command::MusicPlaylists => sender.send(Event::MusicPlaylists(plex.playlists())).is_ok(),
+        Command::SeerrInfo(key) => {
+            let info = plex
+                .tmdb(&key)
+                .and_then(|(show, tmdb)| seerr.info(show, tmdb));
+            sender.send(Event::SeerrInfo(key, info)).is_ok()
+        }
+        Command::SeerrRequest(key, show, tmdb, seasons) => {
+            let sent = seerr.request(show, tmdb, seasons.as_deref());
+            sender.send(Event::SeerrRequested(key, sent)).is_ok()
+        }
         Command::Wake => {
             import();
             true
@@ -1020,6 +1052,7 @@ fn serve(
                 "collections": collections,
                 "unsplash": unsplash.has_key(),
                 "plex": plex.has_token(),
+                "seerr": crate::seerr::Seerr::new(directory.parent().unwrap_or(directory)).has_key(),
             })
             .to_string();
             response(
@@ -1071,6 +1104,10 @@ fn serve(
                 "text/javascript; charset=utf-8",
                 include_bytes!("../assets/wallpaper-upload/settings.js"),
             ),
+            "seerr.js" => (
+                "text/javascript; charset=utf-8",
+                include_bytes!("../assets/wallpaper-upload/seerr.js"),
+            ),
             "plex.js" => (
                 "text/javascript; charset=utf-8",
                 include_bytes!("../assets/wallpaper-upload/plex.js"),
@@ -1114,6 +1151,35 @@ fn serve(
                 )?;
             }
             Err(error) => error_response(stream, "422 Unprocessable Content", &error)?,
+        }
+        return Ok(false);
+    }
+    if request.method == "POST"
+        && route == "seerr/key"
+        && request.headers.get("x-luma-upload").map(String::as_str) == Some(token)
+    {
+        if request.length > 1024 {
+            error_response(stream, "413 Content Too Large", "Request too large")?;
+            return Ok(false);
+        }
+        let mut body = vec![0; request.length];
+        read_exact(&mut reader, &mut body, &valid, deadline)?;
+        drop(reader);
+        let input: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let text = |name: &str| input[name].as_str().unwrap_or_default().to_owned();
+        // The key is checked with Seerr and saved; it is never echoed back or logged.
+        let mut seerr = crate::seerr::Seerr::new(directory.parent().unwrap_or(directory));
+        match seerr.set_key(&text("key"), &text("server")) {
+            Ok(()) => {
+                let body = serde_json::json!({"ok": true, "seerr": seerr.has_key()}).to_string();
+                response(
+                    stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    body.as_bytes(),
+                )?;
+            }
+            Err(error) => error_response(stream, "400 Bad Request", &error)?,
         }
         return Ok(false);
     }
