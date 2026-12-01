@@ -4322,14 +4322,20 @@ fn upper_left_clock_sits_in_the_corner_on_home_and_stays_there_in_ambient() {
     state.preferences.ambient_minutes = 2;
     let lines = |state: &State| {
         let draws = scene(state).draw;
-        let clock = draws.iter().find_map(|draw| match draw {
-            crate::renderer::Draw::Text(value, rect, style, color, _)
-                if value.contains(':') && style.size > 80. && color[0] > 0.5 =>
-            {
-                Some(*rect)
-            }
-            _ => None,
-        });
+        // The time is drawn a character at a time (steady digits): its leftmost glyph.
+        let clock = draws
+            .iter()
+            .filter_map(|draw| match draw {
+                crate::renderer::Draw::Text(value, rect, style, color, _)
+                    if value.chars().all(|c| c.is_ascii_digit() || c == ':')
+                        && style.size > 80.
+                        && color[0] > 0.5 =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.x.total_cmp(&b.x));
         let date = draws
             .iter()
             .find_map(|draw| match draw {
@@ -4348,9 +4354,10 @@ fn upper_left_clock_sits_in_the_corner_on_home_and_stays_there_in_ambient() {
     state.preferences.clock_position = ClockPosition::UpperLeft;
     let (clock, date) = lines(&state);
     let clock = clock.unwrap();
-    // Left-aligned in the corner, above where the centred clock was.
-    assert_eq!(clock.x, 120.);
-    assert_eq!(date.x, clock.x, "the date lines up with the time");
+    // Left-aligned in the corner, above where the centred clock was (the first digit sits
+    // centred in its cell, so a little in from the edge).
+    assert_eq!(date.x, 120., "the date starts at the corner");
+    assert!(clock.x >= 120. && clock.x < 150., "{}", clock.x);
     assert!(clock.y <= centred.y);
     // Ambient keeps it in the corner: no tour, only a small drift every three minutes.
     for minute in 1..8 {
@@ -5363,8 +5370,9 @@ fn analog_clock_styles_draw_hands_instead_of_digits() {
             .iter()
             .filter(|draw| matches!(draw, Draw::Rotated(..)))
             .count();
+        // Digits are drawn one at a time in equal cells.
         let digits = scene.draw.iter().any(
-            |draw| matches!(draw, Draw::Text(value, ..) if value.contains(":25") || value == "25"),
+            |draw| matches!(draw, Draw::Text(value, _, text, ..) if value == "5" && text.size > 60.),
         );
         if style.analog() {
             // Two hands with their shadows, plus twelve ticks for Ticks.

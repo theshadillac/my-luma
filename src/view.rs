@@ -1790,7 +1790,7 @@ fn glass_clock(
     } else {
         clock.as_str()
     };
-    let fitted = assets.fit_text(widest, style, 1500.);
+    let fitted = assets.fit_text(&steady(widest), style, 1500.);
     // A dial is as tall as the digits would be; two stacked lines fill the same height.
     let clock_height = if face == ClockStyle::Stacked {
         fitted.size * 2.04
@@ -1802,7 +1802,7 @@ fn glass_clock(
     let face_width = if face.analog() {
         clock_height
     } else {
-        assets.width(widest, fitted)
+        tabular_width(assets, widest, fitted)
     };
     let block = date_height + clock_height + forecast_height;
     let centred = top + (bottom - top - block) / 2.;
@@ -1925,22 +1925,27 @@ fn glass_clock(
         y += date_height;
     }
     match face {
+        // Every digit takes the same width, so the time doesn't shift as it changes.
         ClockStyle::Glass => {
-            let width = assets.width(&clock, fitted) + 2.;
-            let rect = Rect::new(place(width), y, width, clock_height);
-            glass_text(out, &clock, rect, fitted, opacity);
+            let width = tabular_width(assets, &clock, fitted);
+            for (part, rect) in tabular(assets, &clock, fitted, place(width), y, clock_height) {
+                glass_text(out, &part, rect, fitted, opacity);
+            }
         }
         ClockStyle::Thin | ClockStyle::Bold => {
-            let width = assets.width(&clock, fitted) + 2.;
-            let rect = Rect::new(place(width), y, width, clock_height);
-            solid_text(out, &clock, rect, fitted, 0.9 * opacity);
+            let width = tabular_width(assets, &clock, fitted);
+            for (part, rect) in tabular(assets, &clock, fitted, place(width), y, clock_height) {
+                solid_text(out, &part, rect, fitted, 0.9 * opacity);
+            }
         }
         ClockStyle::Stacked => {
             let line = fitted.size * 1.02;
             for (index, (part, alpha)) in [(hours, 0.92), (minutes, 0.6)].into_iter().enumerate() {
-                let width = assets.width(part, fitted) + 2.;
-                let rect = Rect::new(place(width), y + index as f32 * line, width, line);
-                solid_text(out, part, rect, fitted, alpha * opacity);
+                let width = tabular_width(assets, part, fitted);
+                let top = y + index as f32 * line;
+                for (glyph, rect) in tabular(assets, part, fitted, place(width), top, line) {
+                    solid_text(out, &glyph, rect, fitted, alpha * opacity);
+                }
             }
         }
         _ => analog_face(
@@ -2238,6 +2243,61 @@ fn music_line(
 }
 
 /// Plain soft-white digits with a faint drop shadow (Thin, Bold and Stacked clock styles).
+/// The widest digit's width in this style: every digit's cell for steady clock digits.
+fn digit_cell(assets: &Assets, style: TextStyle) -> f32 {
+    ('0'..='9')
+        .map(|digit| assets.width(&digit.to_string(), style))
+        .fold(0., f32::max)
+}
+
+/// The time with every digit made the widest, for sizing before the digits are known.
+fn steady(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
+}
+
+/// A time's width with every digit in a cell of the same width (tabular figures).
+fn tabular_width(assets: &Assets, value: &str, style: TextStyle) -> f32 {
+    let cell = digit_cell(assets, style);
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_digit() {
+                cell
+            } else {
+                assets.width(&c.to_string(), style)
+            }
+        })
+        .sum::<f32>()
+        + 2.
+}
+
+/// A time split into its characters, each digit centred in a cell of the same width.
+fn tabular(
+    assets: &Assets,
+    value: &str,
+    style: TextStyle,
+    x: f32,
+    y: f32,
+    height: f32,
+) -> Vec<(String, Rect)> {
+    let cell = digit_cell(assets, style);
+    let mut left = x + 1.;
+    value
+        .chars()
+        .map(|c| {
+            let glyph = c.to_string();
+            let own = assets.width(&glyph, style);
+            let width = if c.is_ascii_digit() { cell } else { own };
+            let rect = Rect::new(left + (width - own) / 2., y, own + 2., height);
+            left += width;
+            (glyph, rect)
+        })
+        .collect()
+}
+
 fn solid_text(out: &mut Scene, value: &str, rect: Rect, style: TextStyle, alpha: f32) {
     // Ambient raises the clock's prominence past 1; keep colours within full opacity.
     let alpha = alpha.min(1.);
@@ -6649,6 +6709,36 @@ mod tests {
         input.title = "Game Console".into();
         assert_eq!(input_icon(&input, Some("PS5 Game Console")), "playstation");
         assert_eq!(input_icon(&input, Some("Xbox")), "xbox");
+    }
+
+    #[test]
+    fn clock_digits_take_equal_cells_so_the_time_keeps_its_width() {
+        let assets = Assets {
+            root: PathBuf::new(),
+            version: "test".into(),
+            metrics: BTreeMap::from([(
+                "600".into(),
+                crate::font_metrics::Advances::Individual(BTreeMap::from([
+                    ('0', 0.6),
+                    ('1', 0.35),
+                    ('3', 0.55),
+                    ('9', 0.58),
+                    (':', 0.25),
+                ])),
+            )]),
+            artwork: crate::app_artwork::Service::new(false),
+        };
+        let style = text(100., 600, 0.);
+        assert_eq!(
+            tabular_width(&assets, "11:11", style),
+            tabular_width(&assets, "10:39", style)
+        );
+        // Each digit sits centred in its cell; the colon keeps its own width.
+        let parts = tabular(&assets, "10:39", style, 0., 0., 100.);
+        let cell = digit_cell(&assets, style);
+        let one = &parts[0].1;
+        assert!((one.x + one.w / 2. - (1. + cell / 2. + 1.)).abs() < 1.5);
+        assert_eq!(steady("10:39"), "00:00");
     }
 
     fn assets() -> Assets {
