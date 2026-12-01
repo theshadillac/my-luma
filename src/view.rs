@@ -1392,12 +1392,9 @@ fn tile(
             true,
         );
     }
-    // Moving a tile, or on Home with "Dim other apps": the rest turn translucent around the
-    // selected tile, while an app tile is selected.
-    let dim_home = state.page == Page::Home
-        && state.preferences.dim_others
-        && !focused
-        && matches!(state.focus, Target::App(_));
+    // Moving a tile, or on Home with "Dim other apps": every tile but the selected one is
+    // translucent, all of them while the focus is elsewhere on Home.
+    let dim_home = state.page == Page::Home && state.preferences.dim_others && !focused;
     if (state.moving.is_some() && state.moving.as_ref() != Some(&app.id)) || dim_home {
         out.fade(start, 0.48, 1.);
     }
@@ -2919,16 +2916,18 @@ fn weather_summary_layout(state: &State, assets: &Assets) -> WeatherSummary {
         if let Some(reading) = state.weather.reading(place) {
             let condition = weather::condition(reading);
             icon = format!("weather-{}", condition.icon);
+            // An old reading is shown as such, never as the current temperature.
+            let stale = state.weather.failed || state.weather.stale;
             parts.push((
                 weather::format_temperature(
                     reading.temperature,
                     state.preferences.temperature_unit,
                 ),
                 base.weight(550),
-                c(0xf5f5f5, 0.91),
+                c(0xf5f5f5, if stale { 0.55 } else { 0.91 }),
             ));
             parts.push((language.t(condition.key).into(), base, c(0xf5f5f5, 0.58)));
-            if state.weather.failed {
+            if stale {
                 parts.push((
                     language.t("lastReading").into(),
                     text(15.08, 400, 0.).leading(1.5),

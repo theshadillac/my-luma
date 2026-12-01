@@ -767,10 +767,12 @@ fn run() -> Result<(), String> {
             sdl2::hint::set("SDL_WEBOS_REGISTER_APP", "0");
         }
     }
-    // Resolve the local offset before artwork, HTTP or platform workers start.
-    let local_offset = OffsetDateTime::now_local()
+    // Resolve the local offset before artwork, HTTP or platform workers start; it is read
+    // again each minute (daylight saving, a new time zone) from the C library.
+    let mut local_offset = OffsetDateTime::now_local()
         .map(|now| now.offset())
         .unwrap_or(time::UtcOffset::UTC);
+    let mut offset_checked = Instant::now();
     let root = match options.assets.clone() {
         Some(root) => root,
         None if webos => platform::install_dir()?.join("assets"),
@@ -1147,6 +1149,15 @@ fn run() -> Result<(), String> {
         options.time.unwrap_or_else(OffsetDateTime::now_utc),
     );
     while running {
+        if offset_checked.elapsed() >= Duration::from_secs(60) {
+            offset_checked = Instant::now();
+            if let Some(offset) = system_offset()
+                && offset != local_offset
+            {
+                eprintln!("Luma clock: time offset now {offset}");
+                local_offset = offset;
+            }
+        }
         let now = options
             .time
             .unwrap_or_else(|| OffsetDateTime::now_utc().to_offset(local_offset));
@@ -2518,6 +2529,28 @@ fn watch_screen_saver(held: std::sync::Arc<std::sync::atomic::AtomicBool>) {
             Err(error) => eprintln!("Luma screen saver: {category}: {error}"),
         }
     }
+}
+
+/// The TV's current offset from UTC, from the C library's time zone rules: it follows
+/// daylight saving as it starts and ends. (time's `now_local` refuses once threads run.)
+fn system_offset() -> Option<time::UtcOffset> {
+    use sdl2::libc;
+    // Pick up a changed time zone setting, then read the offset for this moment.
+    unsafe extern "C" {
+        fn tzset();
+    }
+    // SAFETY: `tzset` only refreshes the C library's zone data; `localtime_r` writes only into
+    // the zeroed `tm` given to it.
+    let seconds = unsafe {
+        tzset();
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            return None;
+        }
+        tm.tm_gmtoff
+    };
+    time::UtcOffset::from_whole_seconds(i32::try_from(seconds).ok()?).ok()
 }
 
 /// Keeps `front` saying whether Lume is the app in front (overlays don't count).

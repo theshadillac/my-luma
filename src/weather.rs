@@ -8,6 +8,8 @@ use std::collections::HashSet;
 
 pub const REFRESH_SECONDS: i64 = 15 * 60;
 pub const MAX_CACHE_AGE: i64 = 6 * 60 * 60;
+/// A reading older than this is shown as the last one saved, not as current.
+pub const STALE_AGE: i64 = 60 * 60;
 const RETRY_SECONDS: i64 = 5 * 60;
 /// Retries while there is no usable forecast yet, e.g. right after boot before the network
 /// is up (upstream v3.12.1, #375).
@@ -316,6 +318,9 @@ pub struct Weather {
     pub message: Option<String>,
     pub cache: Option<Cache>,
     pub failed: bool,
+    /// The reading shown is over an hour old (the TV slept, or the service was away).
+    #[serde(skip)]
+    pub stale: bool,
     pub loading: bool,
     #[serde(skip)]
     search_id: u64,
@@ -415,6 +420,7 @@ impl Weather {
         let before = (
             self.loading,
             self.failed,
+            self.stale,
             self.cache.as_ref().map(|c| (c.updated_at, c.reading)),
         );
         if self
@@ -467,10 +473,16 @@ impl Weather {
                 .as_ref()
                 .is_none_or(|cache| Some(&cache.key) != key.as_ref());
         }
+        self.stale = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.age(now))
+            .is_some_and(|age| age > STALE_AGE);
         let changed = before
             != (
                 self.loading,
                 self.failed,
+                self.stale,
                 self.cache.as_ref().map(|c| (c.updated_at, c.reading)),
             );
         (command, changed)

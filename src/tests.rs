@@ -4476,8 +4476,13 @@ fn dim_other_apps_turns_the_rest_of_home_translucent_around_the_selected_tile() 
     // The neighbour fades; the selected tile doesn't.
     assert!((shadow_alpha(&state, &second) - solid * 0.48).abs() < 0.001);
     assert!(shadow_alpha(&state, &first) > solid);
-    // Off the app row (here, the settings button), nothing is dimmed.
+    // Off the app row (here, the settings button), every tile is dimmed.
     state.focus = Target::Nav(2);
+    state.tick();
+    assert!((shadow_alpha(&state, &second) - solid * 0.48).abs() < 0.001);
+    assert!(shadow_alpha(&state, &first) < solid);
+    // Turned off, nothing is.
+    state.preferences.dim_others = false;
     assert_eq!(shadow_alpha(&state, &second), solid);
 }
 
@@ -6348,4 +6353,54 @@ fn holding_ok_on_a_spotlight_title_requests_it_from_seerr() {
     state.back();
     state.seerr_requested(discover, Ok(()));
     assert!(state.seerr.is_none());
+}
+
+#[test]
+fn a_reading_over_an_hour_old_is_shown_as_the_last_saved_one() {
+    let mut state = ready();
+    state.preferences.show_weather = true;
+    let place = crate::weather::Location {
+        name: "Fort Collins".into(),
+        region: "Colorado".into(),
+        country: "United States".into(),
+        latitude: 40.58,
+        longitude: -105.08,
+    };
+    state.preferences.weather_location = Some(place.clone());
+    state.weather.cache = Some(crate::weather::Cache {
+        key: place.key(),
+        updated_at: 100_000,
+        reading: crate::weather::Reading {
+            temperature: 3.0,
+            code: 2,
+            is_day: true,
+            daily: None,
+            sun: None,
+        },
+    });
+    let shows_old = |state: &crate::state::State| {
+        scene(state).draw.iter().any(|draw| {
+            matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "Last saved reading")
+        })
+    };
+    // Fresh: shown as current.
+    state
+        .weather
+        .sync(&state.preferences.clone(), true, 100_000 + 10 * 60);
+    assert!(!state.weather.stale);
+    assert!(!shows_old(&state));
+    // Two hours on (the TV slept), still within the cache's life: marked as old.
+    let (_, changed) = state
+        .weather
+        .sync(&state.preferences.clone(), true, 100_000 + 2 * 60 * 60);
+    assert!(changed && state.weather.stale);
+    assert!(shows_old(&state));
+}
+
+#[test]
+fn the_tv_offset_is_read_from_the_c_library() {
+    // Whatever the machine's zone, the offset is a whole number of minutes within a day.
+    let offset = crate::system_offset().expect("an offset");
+    assert!(offset.whole_seconds().abs() < 24 * 60 * 60);
+    assert_eq!(offset.whole_seconds() % 60, 0);
 }
