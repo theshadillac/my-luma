@@ -1122,10 +1122,14 @@ fn run() -> Result<(), String> {
     // Whether Lume is still the app in front. An overlay (a volume panel) takes the remote's
     // focus without replacing it, so the music shouldn't stop for one.
     let lume_in_front = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // Whether Lume answers tvpower's screen saver requests with "not now" (the ambient screen
+    // holds LG's screen saver away). As Home, SDL's own answers never reach tvpower.
+    let screen_saver_held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
     if options.webos_home {
         watch_power(powered_on.clone(), powering_off.clone());
         watch_foreground(lume_in_front.clone());
+        watch_screen_saver(screen_saver_held.clone());
     }
     let mut woke: Option<Instant> = None;
     let mut wallpapers_scanned = false;
@@ -1528,6 +1532,7 @@ fn run() -> Result<(), String> {
             } else {
                 video.enable_screen_saver();
             }
+            screen_saver_held.store(hold, std::sync::atomic::Ordering::Relaxed);
             holding_screen_saver = hold;
         }
         if std::mem::take(&mut state.update_check_requested) {
@@ -2461,6 +2466,68 @@ fn hit(
 ) -> Option<Target> {
     let (x, y) = pointer_position(window, x, y)?;
     state.hit_test(controls, x, y)
+}
+
+/// Answers tvpower's screen saver requests itself: before LG's screen saver starts, tvpower asks
+/// each registered client, and "not now" (`ack: false`) holds it off until the next ask. As
+/// LG's Home, SDL's own registration never hears these, so the ambient screen couldn't hold
+/// the screen saver away.
+#[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+fn watch_screen_saver(held: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let uri = "luna://com.webos.service.tvpower/power/registerScreenSaverRequest";
+    let payload = serde_json::json!({"subscribe": true, "clientName": platform::APP_ID});
+    let on_message = |held: std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        move |reply: serde_json::Value| {
+            let Some(timestamp) = reply.get("timestamp").cloned() else {
+                return;
+            };
+            let hold = held.load(std::sync::atomic::Ordering::Relaxed);
+            // Answered on its own thread: the subscription's thread stays free for the next.
+            std::thread::spawn(move || {
+                let answer = luna::call(
+                    "luna://com.webos.service.tvpower/power/responseScreenSaverRequest",
+                    &serde_json::json!({
+                        "clientName": platform::APP_ID,
+                        "ack": !hold,
+                        "timestamp": timestamp,
+                    }),
+                );
+                match answer {
+                    Ok(_) => eprintln!(
+                        "Luma screen saver: {}",
+                        if hold { "held off" } else { "allowed" }
+                    ),
+                    Err(error) => eprintln!("Luma screen saver: answer failed: {error}"),
+                }
+            });
+        }
+    };
+    if luna::subscribe(
+        None,
+        uri,
+        &payload,
+        Duration::from_secs(5),
+        on_message(held.clone()),
+    )
+    .is_err()
+    {
+        match luna::subscribe_as_app(
+            platform::home_id(),
+            uri,
+            &payload,
+            Duration::from_secs(5),
+            on_message(held),
+            |_| eprintln!("Luma screen saver: subscription ended"),
+        ) {
+            Ok(subscription) => {
+                eprintln!("Luma screen saver: registered");
+                std::mem::forget(subscription)
+            }
+            Err(error) => eprintln!("Luma screen saver: {error}"),
+        }
+    } else {
+        eprintln!("Luma screen saver: registered");
+    }
 }
 
 /// Keeps `front` saying whether Lume is the app in front (overlays don't count).

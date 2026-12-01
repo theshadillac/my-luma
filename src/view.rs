@@ -4603,6 +4603,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     false,
                 ),
                 (
+                    crate::state::SCREEN_SAVER_ROW,
+                    "screenSaverHold",
+                    "moonlight",
+                    Some(language.t(state.preferences.screen_saver_hold.label_key())),
+                    false,
+                ),
+                (
                     HOLIDAYS_ROW,
                     "holidayMode",
                     "sparkles",

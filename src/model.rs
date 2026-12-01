@@ -323,6 +323,50 @@ fn deserialize_music_when<'de, D: serde::Deserializer<'de>>(
     )
 }
 
+/// How long the ambient screen keeps LG's own screen saver away.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenSaverHold {
+    #[default]
+    OneHour,
+    FourHours,
+    Never,
+}
+
+impl ScreenSaverHold {
+    pub const ALL: [Self; 3] = [Self::OneHour, Self::FourHours, Self::Never];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::OneHour => "screenSaverHour",
+            Self::FourHours => "screenSaverFourHours",
+            Self::Never => "screenSaverNever",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|hold| *hold == self).unwrap_or(0) + 1) % 3]
+    }
+    /// How long ambient holds LG's screen saver away; none is for good.
+    pub fn duration(self) -> Option<std::time::Duration> {
+        match self {
+            Self::OneHour => Some(std::time::Duration::from_secs(60 * 60)),
+            Self::FourHours => Some(std::time::Duration::from_secs(4 * 60 * 60)),
+            Self::Never => None,
+        }
+    }
+}
+
+fn deserialize_screen_saver_hold<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ScreenSaverHold, D::Error> {
+    Ok(
+        match serde_json::Value::deserialize(deserializer)?.as_str() {
+            Some("four-hours") => ScreenSaverHold::FourHours,
+            Some("never") => ScreenSaverHold::Never,
+            _ => ScreenSaverHold::OneHour,
+        },
+    )
+}
+
 /// Where the background music comes from: the whole Plex library shuffled, one Plex playlist,
 /// or an internet radio station (`crate::music::STATIONS`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -809,6 +853,9 @@ pub struct Preferences {
     /// Where the music comes from.
     #[serde(deserialize_with = "deserialize_music_source")]
     pub music_source: MusicSource,
+    /// How long ambient keeps LG's screen saver away.
+    #[serde(deserialize_with = "deserialize_screen_saver_hold")]
+    pub screen_saver_hold: ScreenSaverHold,
     /// Short synthesized navigation, select and Back sounds (off by default).
     pub ui_sounds: bool,
     /// UI sound volume (fork option).
@@ -899,6 +946,7 @@ impl Default for Preferences {
             music_when: MusicWhen::Both,
             music_display: MusicDisplay::NowPlaying,
             music_source: MusicSource::Library,
+            screen_saver_hold: ScreenSaverHold::OneHour,
             spotlight_hidden: crate::plex::DEFAULT_HIDDEN.map(String::from).to_vec(),
             ui_sounds: false,
             ui_sound_level: UiSoundLevel::default(),

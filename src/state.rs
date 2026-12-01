@@ -79,6 +79,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             WEATHER_EFFECTS_ROW,
             HOLIDAYS_ROW,
             HOLIDAY_REMINDERS_ROW,
+            SCREEN_SAVER_ROW,
         ],
         CONTROLS_SECTION => {
             let mut rows = vec![BACK_RECENTS_ROW, QUICK_PANEL_ROW, UI_SOUNDS_ROW];
@@ -145,6 +146,7 @@ pub const MUSIC_WHEN_ROW: usize = 38;
 pub const MUSIC_LEVEL_ROW: usize = 39;
 pub const MUSIC_DISPLAY_ROW: usize = 40;
 pub const MUSIC_SOURCE_ROW: usize = 41;
+pub const SCREEN_SAVER_ROW: usize = 42;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
@@ -167,7 +169,8 @@ pub const PAGE_MOTION: f32 = 0.42;
 pub const TILE_LIFT_TIME: f32 = 0.18;
 /// The ambient screen's delay choices, in minutes; 0 is off.
 pub const AMBIENT_CHOICES: [u8; 4] = [0, 2, 5, 10];
-/// After this long, the ambient screen lets LG's own screen saver take over.
+/// After this long (by default), the ambient screen lets LG's own screen saver take over.
+#[cfg(test)]
 pub const AMBIENT_HANDOFF: Duration = Duration::from_secs(60 * 60);
 /// The ambient screen's timeline, in seconds: Home fades out, then the wallpaper dims;
 /// the clock stays put until the first drift a minute in, and each drift glides.
@@ -1177,12 +1180,13 @@ impl State {
     }
 
     /// Whether Luma should keep LG's screen saver away: the ambient screen is on and has not
-    /// yet run for its hand-off time.
+    /// yet run for its hand-off time (if it has one).
     pub fn ambient_holds_screen_saver(&self) -> bool {
         self.preferences.ambient_minutes > 0
-            && self
-                .ambient
-                .is_none_or(|since| since.elapsed() < AMBIENT_HANDOFF)
+            && match (self.ambient, self.preferences.screen_saver_hold.duration()) {
+                (Some(since), Some(handoff)) => since.elapsed() < handoff,
+                _ => true,
+            }
     }
 
     /// Home's lifecycle relaunch returns directly to Home, even from an overlay.
@@ -4715,6 +4719,10 @@ impl State {
                     POWER_ON_ROW => self.preferences.power_on = self.preferences.power_on.next(),
                     HOLIDAYS_ROW => {
                         self.preferences.holiday_mode = self.preferences.holiday_mode.next()
+                    }
+                    SCREEN_SAVER_ROW => {
+                        self.preferences.screen_saver_hold =
+                            self.preferences.screen_saver_hold.next()
                     }
                     WALLPAPER_TINT_ROW => {
                         self.preferences.wallpaper_tint = self.preferences.wallpaper_tint.next()

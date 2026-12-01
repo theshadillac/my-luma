@@ -4216,6 +4216,14 @@ fn ambient_screen_starts_after_idle_home_and_the_waking_input_only_wakes() {
     // After its hand-off time, LG's own screen saver may take over.
     state.ambient = Some(std::time::Instant::now() - crate::state::AMBIENT_HANDOFF);
     assert!(!state.ambient_holds_screen_saver());
+    // Four hours holds longer; Never holds for good.
+    state.preferences.screen_saver_hold = crate::model::ScreenSaverHold::FourHours;
+    assert!(state.ambient_holds_screen_saver());
+    state.ambient = Some(std::time::Instant::now() - crate::state::AMBIENT_HANDOFF * 4);
+    assert!(!state.ambient_holds_screen_saver());
+    state.preferences.screen_saver_hold = crate::model::ScreenSaverHold::Never;
+    assert!(state.ambient_holds_screen_saver());
+    state.preferences.screen_saver_hold = crate::model::ScreenSaverHold::OneHour;
     // Leaving Home or switching it off ends it.
     state.ambient = Some(std::time::Instant::now());
     state.preferences.ambient_minutes = 0;

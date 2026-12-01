@@ -738,7 +738,10 @@ fn fetch(agent: &ureq::Agent, server: &str, token: &str, part: &str) -> Result<V
         .header("X-Plex-Product", "Lume")
         .header("X-Plex-Client-Identifier", "lume-tv")
         .call()
-        .map_err(|_| "The track couldn't be loaded")?;
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(code) => format!("Plex answered {code}"),
+            _ => "Plex couldn't be reached".to_string(),
+        })?;
     let mut bytes = Vec::new();
     response
         .body_mut()
