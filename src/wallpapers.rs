@@ -1063,6 +1063,21 @@ fn serve(
             )?;
             return Ok(false);
         }
+        if route == "settings/copies" {
+            // The automatic copies kept before each restore and update, newest first.
+            let copies: Vec<serde_json::Value> = crate::storage::list_copies(backup.settings)
+                .into_iter()
+                .map(|(name, at, reason)| serde_json::json!({"name": name, "at": at, "reason": reason}))
+                .collect();
+            let body = serde_json::json!({"copies": copies}).to_string();
+            response(
+                stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                body.as_bytes(),
+            )?;
+            return Ok(false);
+        }
         if route == "settings.json" {
             // The saved file is current: every settings change is saved at once.
             match fs::read(backup.settings) {
@@ -1142,6 +1157,41 @@ fn serve(
         drop(reader);
         match restorable(&body) {
             Ok(preferences) => {
+                // The settings being replaced are kept, so the restore can be undone.
+                if let Err(error) = crate::storage::keep_copy(backup.settings, "before-restore") {
+                    eprintln!("{error}");
+                }
+                (backup.restore)(preferences);
+                response(
+                    stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    br#"{"ok":true}"#,
+                )?;
+            }
+            Err(error) => error_response(stream, "422 Unprocessable Content", &error)?,
+        }
+        return Ok(false);
+    }
+    if request.method == "POST"
+        && route == "settings/copies/restore"
+        && request.headers.get("x-luma-upload").map(String::as_str) == Some(token)
+    {
+        if request.length > 1024 {
+            error_response(stream, "413 Content Too Large", "Request too large")?;
+            return Ok(false);
+        }
+        let mut body = vec![0; request.length];
+        read_exact(&mut reader, &mut body, &valid, deadline)?;
+        drop(reader);
+        let input: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let name = input["name"].as_str().unwrap_or_default();
+        match crate::storage::read_copy(backup.settings, name).and_then(|bytes| restorable(&bytes))
+        {
+            Ok(preferences) => {
+                if let Err(error) = crate::storage::keep_copy(backup.settings, "before-restore") {
+                    eprintln!("{error}");
+                }
                 (backup.restore)(preferences);
                 response(
                     stream,

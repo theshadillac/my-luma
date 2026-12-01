@@ -107,8 +107,9 @@ recover_home() {
 }
 if grep -q '"enabled": *true' "$HOME_STATE/state.json" 2>/dev/null; then
   # Use the NEW scripts: refresh copied helpers and staged manifest as well as the executable.
+  # Enabling launches Lume as Home itself; a second launch could fail while it starts and
+  # wrongly roll the takeover back (scout B159, as upstream dropped it).
   if ! printf 'y\n' | sh "$APP_DIR/home.sh" enable "$APP_DIR" "$HOME_ID" >>"$LOG" 2>&1; then recover_home; fi
-  launch "$HOME_ID" || recover_home
 else
   launch com.theshadillac.lume || fail 'Update installed, but Lume could not be opened.'
 fi

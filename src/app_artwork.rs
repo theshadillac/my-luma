@@ -61,6 +61,40 @@ fn disk_cache_write(source: &Source, icon: &[u8]) {
     }
 }
 
+/// Removes saved icons of apps no longer installed (scout B163). Only for a complete app
+/// list: an empty or partial one would look as if every app had gone.
+pub fn prune_disk_cache(installed: &[&str]) {
+    if installed.is_empty() {
+        return;
+    }
+    if let Some(directory) = DISK_CACHE.get() {
+        let removed = prune_disk_cache_at(directory, installed);
+        if removed > 0 {
+            eprintln!("Luma icon cache: removed {removed} for apps no longer installed");
+        }
+    }
+}
+
+fn prune_disk_cache_at(directory: &Path, installed: &[&str]) -> usize {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let gone = path.extension().and_then(|s| s.to_str()) == Some("icon")
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|id| valid_app_id(id) && !installed.contains(&id))
+            && entry.file_type().is_ok_and(|kind| kind.is_file());
+        if gone && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 fn clear_disk_cache() {
     if let Some(directory) = DISK_CACHE.get()
         && let Err(error) = clear_disk_cache_at(directory)

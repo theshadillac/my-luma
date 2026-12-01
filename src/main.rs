@@ -790,6 +790,10 @@ fn run() -> Result<(), String> {
     } else {
         default_preferences.clone()
     };
+    // A new version's first run keeps a copy of the settings it may rewrite (scout B136).
+    if options.preferences.is_none() && options.test_extra_apps == 0 {
+        storage::copy_on_update(&preferences_path, env!("CARGO_PKG_VERSION"));
+    }
     // Start the preview with the user's current choices, but keep test favorites
     // and hidden placeholders out of their normal preferences file.
     let initial_preferences = if options.test_extra_apps > 0
@@ -1392,7 +1396,17 @@ fn run() -> Result<(), String> {
                         options.test_extra_apps,
                         state.preferences.language,
                     );
+                    let complete = warning.is_none();
                     state.set_inventory(inventory, warning);
+                    if complete {
+                        let installed: Vec<&str> = state
+                            .inventory
+                            .apps
+                            .iter()
+                            .map(|app| app.id.as_str())
+                            .collect();
+                        app_artwork::prune_disk_cache(&installed);
+                    }
                     // Decode every installed icon now, on the artwork worker, rather than when
                     // the Apps page first shows it: a long-running Home then opens Apps ready.
                     assets.artwork.prefetch(

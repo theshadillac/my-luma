@@ -618,3 +618,19 @@ dialog::backdrop {
   margin: 10px 0 14px;
   line-height: 1.45;
 }
+
+.copies {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.copies li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+  font-size: 0.9rem;
+}

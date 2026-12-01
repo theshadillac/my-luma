@@ -53,7 +53,10 @@ case "$*" in
 esac
 `,
   );
-  write(`${app}/home.sh`, `#!/bin/sh\necho refresh >> '${dir}/calls'\nexit ${reapply ? 0 : 1}\n`);
+  write(
+    `${app}/home.sh`,
+    `#!/bin/sh\necho "refresh $*" >> '${dir}/calls'\nexit ${reapply ? 0 : 1}\n`,
+  );
   write(
     `${homeState}/home.sh`,
     `#!/bin/sh\necho restore >> '${dir}/calls'\nexit ${recover ? 0 : 1}\n`,
@@ -124,8 +127,9 @@ test('fullhome remains the launch and recovery target after an update', () => {
   const homeId = 'com.webos.app.fullhome';
   const success = run({ home: true, homeId });
   assert.equal(success.status.state, 'success');
-  assert.match(success.calls, /launch.*com.webos.app.fullhome/);
-  assert.doesNotMatch(success.calls, /launch.*com.webos.app.home/);
+  // Enabling launches Home itself; the updater doesn't launch it a second time (B159).
+  assert.match(success.calls, /refresh enable .* com.webos.app.fullhome/);
+  assert.doesNotMatch(success.calls, /launch.*com.webos.app.(full)?home/);
   const failed = run({ home: true, homeId, reapply: false });
   assert.match(failed.status.message, /LG Home restored/);
   assert.match(failed.calls, /restore[\s\S]*launch.*com.webos.app.fullhome/);
@@ -136,6 +140,6 @@ test('pretty-printed manifests and old configurations without a target are read 
     const result = run({ home: true, homeId, pretty: true });
     assert.equal(result.exit, 0, result.status.message);
     assert.equal(result.status.state, 'success');
-    assert.match(result.calls, new RegExp(`launch.*${homeId ?? 'com.webos.app.home'}"`));
+    assert.match(result.calls, new RegExp(`refresh enable .* ${homeId ?? 'com.webos.app.home'}`));
   }
 });

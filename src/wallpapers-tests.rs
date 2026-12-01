@@ -718,6 +718,8 @@ fn settings_backup_needs_the_session_and_its_header() {
     });
     assert!(response.starts_with("HTTP/1.1 404"), "{response}");
     let body = serde_json::to_string(&crate::model::Preferences::default()).unwrap();
+    // A full settings file, as Lume writes it, is what a restore replaces (and keeps a copy of).
+    std::fs::write(fixture.0.join("preferences.json"), &body).unwrap();
     let (response, _) = http(&fixture.wallpapers(), |host| {
         format!(
             "POST /secret/settings/restore HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\n\r\n{body}",
@@ -734,6 +736,33 @@ fn settings_backup_needs_the_session_and_its_header() {
         .into_bytes()
     });
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    // The restore kept the settings it replaced; that copy can be listed and put back.
+    let (response, _) = http(&fixture.wallpapers(), |host| {
+        format!("GET /secret/settings/copies HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes()
+    });
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let listed: serde_json::Value =
+        serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    let name = listed["copies"][0]["name"].as_str().unwrap().to_owned();
+    assert_eq!(listed["copies"][0]["reason"], "before-restore");
+    let copy = format!(r#"{{"name":"{name}"}}"#);
+    let (response, _) = http(&fixture.wallpapers(), |host| {
+        format!(
+            "POST /secret/settings/copies/restore HTTP/1.1\r\nHost: {host}\r\nX-Luma-Upload: secret\r\nContent-Length: {}\r\n\r\n{copy}",
+            copy.len()
+        )
+        .into_bytes()
+    });
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let bad = r#"{"name":"../preferences.json"}"#;
+    let (response, _) = http(&fixture.wallpapers(), |host| {
+        format!(
+            "POST /secret/settings/copies/restore HTTP/1.1\r\nHost: {host}\r\nX-Luma-Upload: secret\r\nContent-Length: {}\r\n\r\n{bad}",
+            bad.len()
+        )
+        .into_bytes()
+    });
+    assert!(response.starts_with("HTTP/1.1 422"), "{response}");
 }
 
 #[cfg(feature = "webos")]

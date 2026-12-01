@@ -797,3 +797,22 @@ fn reset_discards_prefetch_backlog_and_queued_requests() {
     assert!(service.cache.borrow().entries.contains_key(&current));
     assert!(observed.try_recv().is_err());
 }
+
+#[test]
+fn saved_icons_of_removed_apps_are_pruned_and_nothing_else() {
+    let directory = std::env::temp_dir().join(format!("lume-prune-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    for name in ["netflix.icon", "gone.app.icon", "notes.txt", "gone.app.tmp"] {
+        std::fs::write(directory.join(name), b"x").unwrap();
+    }
+    assert_eq!(
+        prune_disk_cache_at(&directory, &["netflix", "youtube.leanback.v4"]),
+        1
+    );
+    assert!(directory.join("netflix.icon").exists());
+    assert!(!directory.join("gone.app.icon").exists());
+    // Other files are left alone.
+    assert!(directory.join("notes.txt").exists());
+    assert!(directory.join("gone.app.tmp").exists());
+    let _ = std::fs::remove_dir_all(directory);
+}

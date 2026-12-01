@@ -62,3 +62,64 @@ if (save && file) {
     }
   });
 }
+
+// Automatic copies: the settings as they were before each restore and update.
+const reasons = (reason) =>
+  reason === 'before-restore'
+    ? 'before a restore'
+    : reason.startsWith('before-')
+      ? `before updating to ${reason.slice(7)}`
+      : reason;
+
+export async function listCopies(fetcher = fetch) {
+  const response = await fetcher('settings/copies', { cache: 'no-store' });
+  if (!response.ok) return [];
+  const result = await response.json().catch(() => ({}));
+  return Array.isArray(result.copies) ? result.copies : [];
+}
+
+export async function restoreCopy(name, fetcher = fetch) {
+  const response = await fetcher('settings/copies/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Luma-Upload': token },
+    body: JSON.stringify({ name }),
+  });
+  if (!response.ok) throw new Error((await response.text()) || 'The TV refused that copy.');
+}
+
+const copies = element('copies');
+const copiesIntro = element('copies-intro');
+async function showCopies() {
+  if (!copies) return;
+  const list = await listCopies().catch(() => []);
+  copies.replaceChildren();
+  copiesIntro.hidden = list.length === 0;
+  for (const copy of list) {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    const when = copy.at ? new Date(copy.at * 1000).toLocaleString() : copy.name;
+    label.textContent = `${when} \u00b7 ${reasons(copy.reason)}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link';
+    button.textContent = 'Restore';
+    button.addEventListener('click', async () => {
+      if (
+        !confirm(
+          `Put back Lume's settings from ${when}? The current settings are kept as a copy too.`,
+        )
+      )
+        return;
+      try {
+        await restoreCopy(copy.name);
+        message('Settings restored on the TV.');
+        showCopies();
+      } catch (error) {
+        message(error.message, true);
+      }
+    });
+    item.append(label, button);
+    copies.append(item);
+  }
+}
+showCopies();
