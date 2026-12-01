@@ -169,6 +169,8 @@ pub struct Music {
     source: MusicSource,
     /// The samples played when the output last moved on, and since when it hasn't.
     stalled: Option<(u64, Instant)>,
+    /// The output was paused (faded out under an app, or paused by the user).
+    paused: bool,
 }
 
 /// Opens the TV's audio output, playing from `shared`.
@@ -250,9 +252,33 @@ impl Music {
             });
             self.shared = Some(shared);
         }
-        let (Some(shared), Some(device)) = (&self.shared, &self.device) else {
+        let Some(shared) = self.shared.clone() else {
             return;
         };
+        let target = if audible { level.clamp(0., 1.) } else { 0. };
+        shared.target.store(target.to_bits(), Ordering::Relaxed);
+        let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
+        shared
+            .idle
+            .store(target <= 0. && gain <= 0., Ordering::Relaxed);
+        if self.device.is_none() {
+            // Let go while faded out (under an app, or paused): heard again, connect afresh,
+            // the way a restart would. An app in between (Netflix) can leave an output that
+            // stayed open playing into nothing.
+            if self.paused && target > 0. {
+                self.paused = false;
+                self.silent_since = None;
+                self.stalled = None;
+                match open_output(sdl, &shared) {
+                    Ok(device) => {
+                        device.resume();
+                        self.device = Some(device);
+                    }
+                    Err(error) => eprintln!("Luma music: no audio output: {error}"),
+                }
+            }
+            return;
+        }
         // Heard, with music ready, yet the output has stopped taking it (another app took
         // the TV's sound): open the output again.
         let played = shared.played.load(Ordering::Relaxed);
@@ -260,14 +286,14 @@ impl Music {
             .samples
             .lock()
             .is_ok_and(|samples| !samples.is_empty());
-        let stuck = audible && waiting && shared.gain.load(Ordering::Relaxed) != 0;
+        let stuck = audible && waiting && gain > 0.;
         match self.stalled {
             Some((at, since)) if stuck && at == played => {
                 if since.elapsed() >= STALL_REOPEN {
                     eprintln!("Luma music: the audio output stopped; opening it again");
                     self.stalled = None;
                     self.device = None;
-                    match open_output(sdl, shared) {
+                    match open_output(sdl, &shared) {
                         Ok(device) => {
                             device.resume();
                             self.device = Some(device);
@@ -279,21 +305,19 @@ impl Music {
             }
             _ => self.stalled = stuck.then(|| (played, Instant::now())),
         }
-        let target = if audible { level.clamp(0., 1.) } else { 0. };
-        shared.target.store(target.to_bits(), Ordering::Relaxed);
-        let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
-        shared
-            .idle
-            .store(target <= 0. && gain <= 0., Ordering::Relaxed);
         if target > 0. {
             self.silent_since = None;
-            device.resume();
+            if let Some(device) = &self.device {
+                device.resume();
+            }
         } else if gain <= 0. {
-            // Faded out: pause the stream (the decoded audio waits) once it has been quiet a
-            // moment, so nothing plays under the app the user opened.
+            // Faded out: let go of the output (the decoded audio waits) once it has been quiet
+            // a moment, so nothing of Lume's holds the TV's sound under the app the user opened.
             let since = *self.silent_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= PAUSE_AFTER {
-                device.pause();
+                self.device = None;
+                self.paused = true;
+                eprintln!("Luma music: let go of the audio output");
             }
         }
     }
