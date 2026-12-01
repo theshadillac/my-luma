@@ -6,6 +6,7 @@ Everything that left the main list in [backlog.md](backlog.md): finished, reject
 
 | # | Priority | Type | Risk | Name | Description | Example | Added | Status |
 |---|---|---|---|---|---|---|---|---|
+| B90 | 2 | Feature | Low | Steady-width clock digits | Clock digits all take the same width (tabular figures) so the time and anything after it stop shifting sideways each minute. Also: [webos-tv-enhancer](https://github.com/joaowatanabe/webos-tv-enhancer#features). | [link](https://github.com/ViieeS/mytvlauncher/commit/a75a65b) | 2026-11-24 | Done (Lume 1.16.4) |
 | B19 | 2 | Feature | Low | Upstream: Down does nothing when drawer is empty | Stops Down opening an empty drawer when every app is a favourite or hidden (#339). | [link](https://github.com/ecklf/lg-luma/pull/339) | 2026-11-19 | Done (covered, 2026-12-01): with Spotlight on, the drawer is never empty |
 | B67 | 1 | Feature | Low | Upstream: centred move arrows | The left/right arrows shown while moving an app sit centred in their badge (v3.11.1, #367). | [link](https://github.com/ecklf/lg-luma/pull/367) | 2026-11-21 | Done (4.11.1) |
 | B09 | 2 | Feature | Medium | Four time-of-day wallpaper periods | Dawn / day / dusk / night instead of just day/night, from real sunrise/sunset, with rotation inside each period and optional 4K copies. | [link](https://github.com/Seagey/couch-tv/commit/0c04918) | 2026-11-17 | Archived 2026-12-01: Day/night is enough; adds complexity. |
