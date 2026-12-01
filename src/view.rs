@@ -705,6 +705,15 @@ pub fn scene_with_pill(
     out.draw.push(Draw::Clip(None));
     let header_start = out.draw.len();
     header(&mut out, state, assets, now, pill_x, pill_width);
+    if state.music_sources_open
+        && let Some(anchor) = out
+            .controls
+            .iter()
+            .find(|control| control.target == Target::Music(5))
+            .map(|control| control.rect)
+    {
+        music_sources_dropdown(&mut out, state, assets, anchor);
+    }
     if let Some(
         overlay @ (Overlay::Options { .. }
         | Overlay::Delete { .. }
@@ -1976,6 +1985,103 @@ fn glass_clock(
     }
 }
 
+/// The music source dropdown under its button: the library, the playlists and the stations,
+/// a few rows at a time around the one chosen, the source playing ticked.
+fn music_sources_dropdown(out: &mut Scene, state: &State, assets: &Assets, anchor: Rect) {
+    const ROW: f32 = 60.;
+    const SHOWN: usize = 6;
+    const WIDTH: f32 = 560.;
+    let sources = state.music_sources();
+    let focused = match state.focus {
+        Target::MusicSourceItem(index) => index.min(sources.len().saturating_sub(1)),
+        _ => 0,
+    };
+    let shown = sources.len().min(SHOWN);
+    let first = focused
+        .saturating_sub(2)
+        .min(sources.len().saturating_sub(shown));
+    let height = shown as f32 * ROW + 16.;
+    let x = (anchor.x - 12.).min(1880. - WIDTH);
+    // Below the button, or above it when there's no room.
+    let below = anchor.y + anchor.h + 14.;
+    let y = if below + height > 1060. {
+        anchor.y - 14. - height
+    } else {
+        below
+    };
+    let panel = Rect::new(x, y, WIDTH, height);
+    out.shadow(panel, 22., 30., 8., 0.35);
+    out.shape(panel, 22., c(0x1c2126, 0.96));
+    out.border(panel, 22., 1., c(0xffffff, 0.12));
+    let title_style = text(19.2, 600, 0.);
+    let note_style = text(15.2, 500, 0.);
+    for (row, (source, title, description)) in sources.iter().enumerate().skip(first).take(shown) {
+        let rect = Rect::new(
+            x + 8.,
+            y + 8. + (row - first) as f32 * ROW,
+            WIDTH - 16.,
+            ROW,
+        );
+        let target = Target::MusicSourceItem(row);
+        let lit = (state.focus == target && !state.pointer)
+            || (state.pointer && state.hover == Some(target.clone()));
+        let playing = source.as_ref() == Some(&state.preferences.music_source);
+        if lit {
+            out.shape(rect, 14., c(0xffffff, 0.94));
+        }
+        let ink = |alpha: f32| {
+            if lit {
+                c(0x2c2c2c, alpha)
+            } else {
+                c(0xffffff, alpha)
+            }
+        };
+        let text_width = rect.w - 64.;
+        let title = ellipsize(assets, title, title_style, text_width);
+        out.text(
+            &title,
+            Rect::new(rect.x + 18., rect.y + 8., text_width, 26.),
+            title_style,
+            ink(if source.is_some() { 0.95 } else { 0.6 }),
+            false,
+        );
+        if !description.is_empty() {
+            let description = ellipsize(assets, description, note_style, text_width);
+            out.text(
+                &description,
+                Rect::new(rect.x + 18., rect.y + 34., text_width, 20.),
+                note_style,
+                ink(0.6),
+                false,
+            );
+        }
+        if playing {
+            out.icon(
+                assets,
+                "check",
+                Rect::new(rect.x + rect.w - 40., rect.y + 20., 20., 20.),
+                ink(0.9),
+            );
+        }
+        out.control(target, rect, false);
+    }
+    // More above or below: a faint edge says so.
+    if first > 0 {
+        out.shape(
+            Rect::new(x + 40., y + 3., WIDTH - 80., 2.),
+            1.,
+            c(0xffffff, 0.25),
+        );
+    }
+    if first + shown < sources.len() {
+        out.shape(
+            Rect::new(x + 40., y + height - 5., WIDTH - 80., 2.),
+            1.,
+            c(0xffffff, 0.25),
+        );
+    }
+}
+
 /// The now-playing line's height, without its panel's margins.
 const MUSIC_HEIGHT: f32 = 80.;
 
@@ -2062,7 +2168,7 @@ fn music_line(
         && !now.station.is_empty()
     {
         let style = text(17., 500, 0.);
-        let label = ellipsize(assets, &now.station, style, (width - 360.).max(80.));
+        let label = ellipsize(assets, &now.station, style, (width - 410.).max(80.));
         let label_width = assets.width(&label, style);
         shaded(
             out,
@@ -2083,9 +2189,10 @@ fn music_line(
         "music-next",
         "volume-down",
         "volume-up",
+        "music-source",
         "gear",
     ];
-    let offsets = [0., 46., 92., 150., 242., 300.];
+    let offsets = [0., 46., 92., 150., 242., 300., 346.];
     let level = format!("{} %", (state.preferences.music_level * 100.).round());
     let level_style = text(17., 500, 0.);
     let level_width = assets.width(&level, level_style);

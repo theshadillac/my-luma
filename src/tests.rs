@@ -5979,7 +5979,7 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
     assert_eq!(state.focus, Target::MusicNote);
     // The gear in the controls opens the music settings.
     state.music_panel = true;
-    state.focus = Target::Music(5);
+    state.focus = Target::Music(6);
     state.activate();
     assert_eq!(state.page, crate::state::Page::Settings);
     assert_eq!(state.focus, Target::Setting(crate::state::MUSIC_ROW));
@@ -6181,4 +6181,72 @@ fn the_music_source_chooser_lists_playlists_and_stations() {
         state.preferences.music_source,
         MusicSource::Radio { id: id.into() }
     );
+}
+
+#[test]
+fn the_music_source_dropdown_picks_a_source_on_home() {
+    use crate::model::MusicSource;
+    let mut state = ready();
+    state.preferences.glass_clock = true;
+    state.preferences.music = true;
+    state.focus = Target::Music(5);
+    assert!(state.activate().is_empty());
+    assert!(state.music_sources_open);
+    assert_eq!(state.focus, Target::MusicSourceItem(0));
+    assert!(state.take_music_playlists());
+    state.music_playlists_loaded(Ok(vec![crate::plex::Playlist {
+        key: "501".into(),
+        title: "Sunday Morning".into(),
+        count: 42,
+    }]));
+    // The dropdown shows its rows, a few at a time, each a control.
+    let scene = scene(&state);
+    assert!(
+        scene
+            .controls
+            .iter()
+            .any(|control| control.target == Target::MusicSourceItem(1))
+    );
+    assert!(scene.draw.iter().any(
+        |draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "Sunday Morning")
+    ));
+    // Down to the playlist, OK picks it and closes back on the button.
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    assert_eq!(state.focus, Target::MusicSourceItem(1));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(!state.music_sources_open);
+    assert_eq!(state.focus, Target::Music(5));
+    assert_eq!(
+        state.preferences.music_source,
+        MusicSource::Playlist {
+            key: "501".into(),
+            title: "Sunday Morning".into()
+        }
+    );
+    // Opening again lands on the playing source (listed before the playlists arrive);
+    // far down the list (a station) stays in view; Back closes it.
+    state.activate();
+    assert_eq!(state.focus, Target::MusicSourceItem(1));
+    let last = state.music_sources().len() - 1;
+    for _ in 0..20 {
+        let c = controls(&state);
+        state.direction(Direction::Down, &c);
+    }
+    assert_eq!(state.focus, Target::MusicSourceItem(last));
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|control| control.target == Target::MusicSourceItem(last))
+    );
+    state.back();
+    assert!(!state.music_sources_open);
+    assert_eq!(state.focus, Target::Music(5));
+    // Up from the first row closes it too.
+    state.activate();
+    while state.music_sources_open {
+        let c = controls(&state);
+        state.direction(Direction::Up, &c);
+    }
+    assert_eq!(state.focus, Target::Music(5));
 }

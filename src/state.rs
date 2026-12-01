@@ -280,6 +280,8 @@ pub enum Target {
     DrawerTab(usize),
     /// A row in Spotlight's row chooser, by its place in the list.
     SpotlightRowItem(usize),
+    /// A row of the music source dropdown on Home.
+    MusicSourceItem(usize),
     /// The music controls: 0 back, 1 play or pause, 2 next, 3 music settings.
     Music(usize),
     /// The note by the gear (Music display: Note only): opens the music controls.
@@ -561,6 +563,8 @@ pub struct State {
     pub music: Option<crate::music::NowPlaying>,
     pub music_paused: bool,
     pub music_panel: bool,
+    /// The music source dropdown is open under the music controls.
+    pub music_sources_open: bool,
     pub music_request: Option<bool>,
     /// The user's Plex music playlists, once asked for (or why they couldn't be listed).
     pub music_playlists: Option<Result<Vec<crate::plex::Playlist>, String>>,
@@ -624,6 +628,7 @@ impl State {
             music: None,
             music_paused: false,
             music_panel: false,
+            music_sources_open: false,
             music_request: None,
             music_playlists: None,
             music_playlists_wanted: false,
@@ -1086,6 +1091,7 @@ impl State {
             self.dirty = true;
         }
         if shown && self.ambient_due() == Some(Duration::ZERO) {
+            self.close_music_sources();
             self.ambient = Some(Instant::now());
             self.pointer = false;
             self.dirty = true;
@@ -2070,7 +2076,7 @@ impl State {
             Target::Music(index) => {
                 match direction {
                     Direction::Left if index > 0 => self.focus(Target::Music(index - 1), controls),
-                    Direction::Right if index < 5 => self.focus(Target::Music(index + 1), controls),
+                    Direction::Right if index < 6 => self.focus(Target::Music(index + 1), controls),
                     Direction::Left | Direction::Right => {}
                     Direction::Up if self.music_panel => {
                         self.music_panel = false;
@@ -2081,6 +2087,22 @@ impl State {
                         self.music_panel = false;
                         self.focus(self.first_content(), controls);
                     }
+                }
+                Some(())
+            }
+            Target::MusicSourceItem(index) => {
+                let count = self.music_sources().len();
+                match direction {
+                    Direction::Up if index > 0 => {
+                        self.focus = Target::MusicSourceItem(index - 1);
+                        self.dirty = true;
+                    }
+                    Direction::Up => self.close_music_sources(),
+                    Direction::Down if index + 1 < count => {
+                        self.focus = Target::MusicSourceItem(index + 1);
+                        self.dirty = true;
+                    }
+                    _ => {}
                 }
                 Some(())
             }
@@ -2187,6 +2209,30 @@ impl State {
         }
     }
 
+    /// Opens the music source dropdown under the music controls, on the source playing.
+    fn open_music_sources(&mut self) {
+        self.music_sources_open = true;
+        self.music_playlists = None;
+        self.music_playlists_wanted = true;
+        let current = self
+            .music_sources()
+            .iter()
+            .position(|(source, _, _)| source.as_ref() == Some(&self.preferences.music_source))
+            .unwrap_or(0);
+        self.focus = Target::MusicSourceItem(current);
+        self.dirty = true;
+    }
+
+    /// Closes the dropdown, back on its button.
+    fn close_music_sources(&mut self) {
+        if std::mem::take(&mut self.music_sources_open) {
+            if matches!(self.focus, Target::MusicSourceItem(_)) {
+                self.focus = Target::Music(5);
+            }
+            self.dirty = true;
+        }
+    }
+
     /// Opens the music source chooser, asking Plex for the playlists afresh.
     fn open_music_source(&mut self) {
         self.subpage = Some(Subpage::MusicSource);
@@ -2218,8 +2264,14 @@ impl State {
                 .into_iter()
                 .nth(index)
                 .and_then(|(source, _, _)| source),
+            Target::MusicSourceItem(index) => self
+                .music_sources()
+                .into_iter()
+                .nth(index)
+                .and_then(|(source, _, _)| source),
             _ => None,
         };
+        let dropdown = matches!(self.focus, Target::MusicSourceItem(_));
         self.music_playlists = Some(result);
         if let Some(focused) = focused
             && let Some(at) = self
@@ -2227,7 +2279,11 @@ impl State {
                 .iter()
                 .position(|(source, _, _)| source.as_ref() == Some(&focused))
         {
-            self.focus = Target::Choice(at);
+            self.focus = if dropdown {
+                Target::MusicSourceItem(at)
+            } else {
+                Target::Choice(at)
+            };
         }
         self.dirty = true;
     }
@@ -4319,6 +4375,16 @@ impl State {
                 self.music_request = Some(index == 2);
             }
             Target::Music(1) => self.music_paused = !self.music_paused,
+            Target::Music(5) => self.open_music_sources(),
+            Target::MusicSourceItem(index) => {
+                let Some((Some(source), _, _)) = self.music_sources().into_iter().nth(index) else {
+                    return vec![];
+                };
+                self.preferences.music_source = source;
+                self.music_paused = false;
+                self.close_music_sources();
+                return vec![Effect::Save];
+            }
             // Quieter and louder, 10 % at a time.
             Target::Music(index @ (3 | 4)) => {
                 let steps = (self.preferences.music_level * 10.).round() as i32;
@@ -5276,6 +5342,11 @@ impl State {
         self.pointer = false;
         self.dirty = true;
         if self.moving.take().is_some() {
+            return vec![];
+        }
+        // The music source dropdown closes back to its button.
+        if self.music_sources_open {
+            self.close_music_sources();
             return vec![];
         }
         // The note's music controls close back to the note.
