@@ -2485,59 +2485,38 @@ fn hit(
 /// the screen saver away.
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 fn watch_screen_saver(held: std::sync::Arc<std::sync::atomic::AtomicBool>) {
-    let uri = "luna://com.webos.service.tvpower/power/registerScreenSaverRequest";
-    let payload = serde_json::json!({"subscribe": true, "clientName": platform::APP_ID});
-    let on_message = |held: std::sync::Arc<std::sync::atomic::AtomicBool>| {
-        move |reply: serde_json::Value| {
-            let Some(timestamp) = reply.get("timestamp").cloned() else {
-                return;
-            };
-            let hold = held.load(std::sync::atomic::Ordering::Relaxed);
-            // Answered on its own thread: the subscription's thread stays free for the next.
-            std::thread::spawn(move || {
-                let answer = luna::call(
-                    "luna://com.webos.service.tvpower/power/responseScreenSaverRequest",
-                    &serde_json::json!({
+    // tvpower matches an answer to the client that registered, so each answer goes out on the
+    // registration's own connection; power2 first, as LG's own clients (and Netflix) use.
+    for category in ["power2", "power"] {
+        let held = held.clone();
+        let respond =
+            format!("luna://com.webos.service.tvpower/{category}/responseScreenSaverRequest");
+        let registered = luna::subscribe_answering(
+            None,
+            &format!("luna://com.webos.service.tvpower/{category}/registerScreenSaverRequest"),
+            &serde_json::json!({"subscribe": true, "clientName": platform::APP_ID}),
+            Duration::from_secs(5),
+            move |reply: serde_json::Value| {
+                let timestamp = reply.get("timestamp").cloned()?;
+                let hold = held.load(std::sync::atomic::Ordering::Relaxed);
+                eprintln!(
+                    "Luma screen saver: {}",
+                    if hold { "held off" } else { "allowed" }
+                );
+                Some((
+                    respond.clone(),
+                    serde_json::json!({
                         "clientName": platform::APP_ID,
                         "ack": !hold,
                         "timestamp": timestamp,
                     }),
-                );
-                match answer {
-                    Ok(_) => eprintln!(
-                        "Luma screen saver: {}",
-                        if hold { "held off" } else { "allowed" }
-                    ),
-                    Err(error) => eprintln!("Luma screen saver: answer failed: {error}"),
-                }
-            });
+                ))
+            },
+        );
+        match registered {
+            Ok(()) => return eprintln!("Luma screen saver: registered on {category}"),
+            Err(error) => eprintln!("Luma screen saver: {category}: {error}"),
         }
-    };
-    if luna::subscribe(
-        None,
-        uri,
-        &payload,
-        Duration::from_secs(5),
-        on_message(held.clone()),
-    )
-    .is_err()
-    {
-        match luna::subscribe_as_app(
-            platform::home_id(),
-            uri,
-            &payload,
-            Duration::from_secs(5),
-            on_message(held),
-            |_| eprintln!("Luma screen saver: subscription ended"),
-        ) {
-            Ok(subscription) => {
-                eprintln!("Luma screen saver: registered");
-                std::mem::forget(subscription)
-            }
-            Err(error) => eprintln!("Luma screen saver: {error}"),
-        }
-    } else {
-        eprintln!("Luma screen saver: registered");
     }
 }
 
