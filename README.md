@@ -5,5 +5,6 @@ launcher and screensaver ideas, and files a digest here. Report only: it never c
 on other branches or makes releases.
 
 - `digests/YYYY-MM-DD.md` – one per day with findings (quiet days get no file)
-- `backlog.md` – running prioritized table of enhancements (1 highly recommended, 2 nice to have, 3 maybe, 4 no). Updated daily; nothing is removed until Stephen says so. The same table ends each digest.
+- `backlog.md` – the short list Stephen wants (about 20 items, priority 1 highly recommended to 4 no), plus "New from the scout": new finds rated 1–2 waiting for Stephen to keep or archive. Cut to this on 2026-12-01.
+- `backlog-archive.md` – everything else: finished, rejected, belonging elsewhere, archived (with the reason), and new finds rated 3–4. Nothing is deleted; any item can come back.
 - `seen.json` – everything already reported, so nothing is reported twice
