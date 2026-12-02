@@ -55,7 +55,6 @@ New finds rated 1 or 2, waiting for Stephen to keep (moves into a table below) o
 
 | # | Priority | Type | Risk | Name | Description | Example | Added | Status |
 |---|---|---|---|---|---|---|---|---|
-| B172 | 2 | Stability | Medium | Upstream: keep Magic Remote pointer and OK presses apart | Pointer and OK presses no longer cancel each other, short cursor gaps are tolerated, a stuck pointer hold is cleared by OK, and pointer holds need 1.1 s instead of 0.6 s before reorder/options. Lume has the same Press code (main.rs); a careful cherry-pick. | [link](https://github.com/ecklf/lg-luma/pull/313) | 2026-12-02 | New |
 
 ## 1. Features
 
@@ -83,3 +82,4 @@ Keeps Lume from breaking, makes it faster, or works behind the scenes.
 | B110 | 2 | Performance | Medium | Paint Home from cache at boot | Show the cached favourites and inputs right away while the app list and input status load in parallel. Check first whether Lume already does this. | [link](https://github.com/Mokto/tvlauncher/commit/fad53f4) | 2026-11-25 | Open |
 | B170 | 2 | Platform | Low | Remove the old Luma app | Uninstall the original Luma (com.ecklf.luma) still installed beside Lume. | [link](https://github.com/ecklf/lg-luma) | 2026-12-01 | Planned |
 | B171 | 2 | Platform | Low | Upstream: show a failed update once | A failed in-app update kept showing "The update did not work" on every launch until the next update. Upstream remembers the last reported failure next to the preferences and stays quiet after that. Lume's updater has the same Recover-on-launch path. | [link](https://github.com/ecklf/lg-luma/pull/415) | 2026-12-02 | Open |
+| B172 | 2 | Stability | Medium | Upstream: keep Magic Remote pointer and OK presses apart | Pointer and OK presses no longer cancel each other, short cursor gaps are tolerated, a stuck pointer hold is cleared by OK, and pointer holds need 1.1 s instead of 0.6 s before reorder/options. Lume has the same Press code (main.rs); a careful cherry-pick. | [link](https://github.com/ecklf/lg-luma/pull/313) | 2026-12-02 | Open |
