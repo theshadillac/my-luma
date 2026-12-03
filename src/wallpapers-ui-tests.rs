@@ -13,7 +13,7 @@ fn custom(index: u32) -> Wallpaper {
 }
 
 #[test]
-fn upload_sits_left_of_rotation_and_both_remain_fixed_in_every_language() {
+fn upload_sits_left_of_options_and_both_remain_fixed_in_every_language() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
@@ -21,33 +21,24 @@ fn upload_sits_left_of_rotation_and_both_remain_fixed_in_every_language() {
         state.preferences.language = language;
         state.scroll = 0.;
         let before = controls(&state);
-        let cycle = before
-            .iter()
-            .find(|c| c.target == Target::WallpaperCycle)
-            .unwrap()
-            .rect;
-        let upload = before
-            .iter()
-            .find(|c| c.target == Target::UploadWallpaper)
-            .unwrap()
-            .rect;
-        assert!(cycle.x >= 640.);
-        let gradient = before
-            .iter()
-            .find(|c| c.target == Target::WallpaperGradient)
-            .unwrap()
-            .rect;
+        let find = |all: &[crate::state::Control], target: Target| {
+            all.iter().find(|c| c.target == target).unwrap().rect
+        };
+        let options = find(&before, Target::WallpaperOptions);
+        let upload = find(&before, Target::UploadWallpaper);
+        // Gradient and rotation moved into Options.
+        assert!(
+            !before
+                .iter()
+                .any(|c| matches!(c.target, Target::WallpaperCycle | Target::WallpaperGradient))
+        );
         assert!(upload.x >= 640., "{}: {}", language.code(), upload.x);
-        assert_eq!(upload.x + upload.w + 20., gradient.x);
-        assert_eq!(gradient.x + gradient.w + 20., cycle.x);
-        assert_eq!(cycle.y, upload.y);
+        assert_eq!(upload.x + upload.w + 20., options.x);
+        assert_eq!(options.x + options.w, 1760.);
+        assert_eq!(options.y, upload.y);
         state.scroll = 500.;
         let after = controls(&state);
-        for target in [
-            Target::WallpaperCycle,
-            Target::WallpaperGradient,
-            Target::UploadWallpaper,
-        ] {
+        for target in [Target::WallpaperOptions, Target::UploadWallpaper] {
             let old = before.iter().find(|c| c.target == target).unwrap();
             let new = after.iter().find(|c| c.target == target).unwrap();
             assert_eq!(
@@ -60,21 +51,48 @@ fn upload_sits_left_of_rotation_and_both_remain_fixed_in_every_language() {
 }
 
 #[test]
+fn options_lists_gradient_rotation_and_the_wallpaper_look_and_returns_to_its_button() {
+    use crate::state::{HOLIDAY_REMINDERS_ROW, Subpage};
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    state.open(2);
+    state.section = 1;
+    state.focus = Target::WallpaperOptions;
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(Subpage::WallpaperOptions));
+    assert_eq!(state.focus, Target::WallpaperGradient);
+    let shown = |state: &State| -> Vec<Target> {
+        controls(state)
+            .into_iter()
+            .filter(|c| c.rect.x >= 640. && c.rect.y > 150.)
+            .map(|c| c.target)
+            .collect()
+    };
+    assert!(shown(&state).contains(&Target::Setting(HOLIDAY_REMINDERS_ROW)));
+    state.preferences.holiday_mode = crate::collections::HolidayMode::Off;
+    assert!(!shown(&state).contains(&Target::Setting(HOLIDAY_REMINDERS_ROW)));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperCycle);
+    state.direction(Direction::Left, &controls(&state));
+    assert!(state.subpage.is_none());
+    assert_eq!(state.focus, Target::WallpaperOptions);
+    state.activate();
+    state.back();
+    assert!(state.subpage.is_none());
+    assert_eq!(state.focus, Target::WallpaperOptions);
+}
+
+#[test]
 fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
     state.focus = Target::UploadWallpaper;
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperGradient);
-    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperOptions);
+    state.activate();
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::WallpaperCycle);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperGradient);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
-    state.direction(Direction::Right, &controls(&state));
-    state.direction(Direction::Right, &controls(&state));
     assert!(!state.preferences.wallpaper_cycle);
     state.scroll = 300.;
     for language in crate::i18n::Language::ALL {
@@ -84,7 +102,7 @@ fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
         assert_eq!(state.activate(), vec![Effect::Save]);
         assert!(state.preferences.wallpaper_cycle);
         assert!(state.preferences.wallpaper_changed > 0);
-        assert!(state.subpage.is_none());
+        assert_eq!(state.subpage, Some(crate::state::Subpage::WallpaperOptions));
         assert!(state.overlay.is_none());
         assert_eq!(state.focus, Target::WallpaperCycle);
         assert_eq!(state.scroll, 300.);
@@ -125,7 +143,7 @@ fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
             })
             .unwrap();
         assert!(style.align_right);
-        assert!((value.x - title.x - title.w - 24.).abs() < 0.001);
+        assert!(value.x > title.x + title.w);
         assert!((button.x + button.w - value.x - value.w - 24.2).abs() < 0.001);
         for (old, new) in before.iter().zip(&enabled.controls) {
             assert_eq!(old.target, new.target);
@@ -153,8 +171,9 @@ fn gradient_toggle_is_saved_stable_and_switches_bundled_and_uploaded_images() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
+    state.subpage = Some(crate::state::Subpage::WallpaperOptions);
     state.focus = Target::WallpaperGradient;
-    state.scroll = 300.;
+    state.scroll = 0.;
     let defaults: crate::model::Preferences = serde_json::from_str("{}").unwrap();
     assert!(defaults.wallpaper_gradient);
     for language in crate::i18n::Language::ALL {
@@ -163,8 +182,9 @@ fn gradient_toggle_is_saved_stable_and_switches_bundled_and_uploaded_images() {
         assert_eq!(state.activate(), vec![Effect::Save]);
         assert!(!state.preferences.wallpaper_gradient);
         assert_eq!(state.focus, Target::WallpaperGradient);
-        assert_eq!(state.scroll, 300.);
-        assert!(state.overlay.is_none() && state.subpage.is_none());
+        assert_eq!(state.scroll, 0.);
+        assert!(state.overlay.is_none());
+        assert_eq!(state.subpage, Some(crate::state::Subpage::WallpaperOptions));
         let rendered = scene(&state);
         assert!(
             matches!(&rendered.draw[0], Draw::Image(path, ..) if path.ends_with("dunes-plain.jpg"))
@@ -209,10 +229,8 @@ fn gradient_toggle_is_saved_stable_and_switches_bundled_and_uploaded_images() {
         );
     }
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Background(1));
+    assert_eq!(state.focus, Target::WallpaperCycle);
     state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
-    state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::WallpaperGradient);
     let item = custom(1);
     state.preferences.background = item.id.clone();
@@ -425,7 +443,7 @@ fn upload_instructions_are_ordered_and_only_the_displayed_url_loses_its_slash() 
 }
 
 #[test]
-fn upload_button_is_compact_and_rotation_is_right_aligned_in_every_language() {
+fn upload_button_is_compact_and_options_is_right_aligned_in_every_language() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
@@ -443,12 +461,12 @@ fn upload_button_is_compact_and_rotation_is_right_aligned_in_every_language() {
             .find(|c| c.target == Target::Background(2))
             .unwrap()
             .rect;
-        let cycle = gallery
+        let options = gallery
             .iter()
-            .find(|c| c.target == Target::WallpaperCycle)
+            .find(|c| c.target == Target::WallpaperOptions)
             .unwrap()
             .rect;
-        assert_eq!(cycle.x + cycle.w, right_card.x + right_card.w);
+        assert_eq!(options.x + options.w, right_card.x + right_card.w);
         assert!((88. ..=520.).contains(&upload.w));
         assert!(upload.y + upload.h < right_card.y);
         let title = rendered
@@ -514,7 +532,7 @@ fn gallery_scrolls_behind_fixed_controls_without_clipping_or_fades() {
             )
         })
         .unwrap();
-    for key in ["uploadWallpaper", "wallpaperCycle", "settingsHome"] {
+    for key in ["uploadWallpaper", "options", "settingsHome"] {
         let label = state.preferences.language.t(key);
         let fixed = scrolled
             .draw
@@ -583,7 +601,7 @@ fn remote_background_focus_stays_below_the_fixed_upload_action() {
     }
     assert_eq!(state.focus, Target::Background(2));
     state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperCycle);
+    assert_eq!(state.focus, Target::WallpaperOptions);
 }
 
 #[test]

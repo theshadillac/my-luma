@@ -101,9 +101,9 @@ async function scenario(name, script, extra = []) {
 function contains(state, key, language) {
   assert.ok(state.ui_text.includes(messages[key][language]), `Missing rendered ${key}/${language}`);
 }
-const picker = 'settings,down,down,down,down,down,down,down,enter,down,enter';
-const weatherPage = 'settings,down,down,down,down,down,enter,down,down,enter';
-const inputsPage = 'settings,down,down,down,down,down,enter,down,down,down,down,enter';
+const picker = 'settings,down,down,down,down,down,down,down,down,enter,down,enter';
+const weatherPage = 'settings,down,down,down,down,enter,down,down,down,down,enter';
+const inputsPage = 'settings,down,down,down,down,enter,down,down,down,down,down,down,enter';
 const location = `${weatherPage},down,enter`;
 try {
   if (process.env.LUMA_SMOKE_SKIP_BUILD !== '1')
@@ -122,7 +122,7 @@ try {
   for (const key of ['moreApps', 'favorites', 'inputsHeading', 'evening', 'setWeatherLocation'])
     contains(german, key, 'de');
   assert.ok(german.ui_text.includes('Netflix'), 'Installed app names stay intact');
-  const persisted = await scenario('de-settings', 'settings,down,down,down,down,down,down,down');
+  const persisted = await scenario('de-settings', 'settings,down,down,down,down,down,down,down,down');
   assert.equal(persisted.preferences.language, 'de');
   contains(persisted, 'language', 'de');
 
@@ -138,7 +138,7 @@ try {
   const chineseSettings = await scenario('zh-settings', 'settings,down');
   contains(chineseSettings, 'appNames', 'zh');
   contains(
-    await scenario('zh-system', 'settings,down,down,down,down,down,down,down'),
+    await scenario('zh-system', 'settings,down,down,down,down,down,down,down,down'),
     'language',
     'zh',
   );
@@ -228,10 +228,10 @@ try {
     'pt',
     'Portuguese is restored after restart',
   );
-  for (const key of ['appNames', 'clock']) contains(portugueseSettings, key, 'pt');
+  for (const key of ['appNames', 'tileLift']) contains(portugueseSettings, key, 'pt');
   const portugueseSystem = await scenario(
     'pt-system',
-    'settings,down,down,down,down,down,down,down',
+    'settings,down,down,down,down,down,down,down,down',
   );
   assert.ok(portugueseSystem.ui_text.includes('Português (Brasil)'));
   contains(portugueseSystem, 'language', 'pt');
@@ -287,10 +287,10 @@ try {
 
   const vietnameseSettings = await scenario('vi-settings', 'settings,down');
   assert.equal(vietnameseSettings.preferences.language, 'vi', 'Vietnamese survives a restart');
-  for (const key of ['appNames', 'clock']) contains(vietnameseSettings, key, 'vi');
+  for (const key of ['appNames', 'tileLift']) contains(vietnameseSettings, key, 'vi');
   const vietnameseSystem = await scenario(
     'vi-system',
-    'settings,down,down,down,down,down,down,down',
+    'settings,down,down,down,down,down,down,down,down',
   );
   assert.ok(vietnameseSystem.ui_text.includes('Tiếng Việt'));
   contains(vietnameseSystem, 'language', 'vi');
@@ -341,9 +341,9 @@ try {
   assert.ok(traditional.ui_text.includes('Netflix'));
   const traditionalSettings = await scenario('zh-tw-settings', 'settings,down');
   assert.equal(traditionalSettings.preferences.language, 'zh-tw');
-  for (const key of ['appNames', 'clock']) contains(traditionalSettings, key, 'zh-tw');
+  for (const key of ['appNames', 'tileLift']) contains(traditionalSettings, key, 'zh-tw');
   contains(
-    await scenario('zh-tw-system', 'settings,down,down,down,down,down,down,down'),
+    await scenario('zh-tw-system', 'settings,down,down,down,down,down,down,down,down'),
     'language',
     'zh-tw',
   );
@@ -371,7 +371,7 @@ try {
 
   const catalanSettings = await scenario(
     'ca-settings',
-    'settings,down,down,down,down,down,down,down',
+    'settings,down,down,down,down,down,down,down,down',
   );
   assert.equal(catalanSettings.preferences.language, 'ca', 'Catalan survives a restart');
   assert.ok(catalanSettings.ui_text.includes('Català'));

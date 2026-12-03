@@ -217,12 +217,12 @@ try {
     'settings,down,down,down,enter,up,enter,enter',
   );
   assert.equal(bundledRestored.preferences.background, 'forest');
-  const clock = await scenario('clock', 'settings,click:900:284');
+  const clock = await scenario('clock', 'settings,click:360:452,click:900:200');
   assert.equal(clock.subpage, 'Clock');
   assert.equal(clock.focus, 'ClockFormat');
   assert.ok(clock.ui_text.includes('Clock format'));
   assert.ok(clock.ui_text.includes('Time format'));
-  const inputsPage = 'settings,down,down,down,down,down,enter,down,down,down,down,enter';
+  const inputsPage = 'settings,down,down,down,down,enter,down,down,down,down,down,down,enter';
   const inputs = await scenario('inputs-page', inputsPage);
   assert.equal(inputs.subpage, 'Inputs');
   assert.deepEqual(inputs.focus, { InputMode: 'com.webos.app.hdmi1' });
@@ -282,10 +282,10 @@ try {
   assert.equal(profiled.render.profile.presented, 24);
   assert.ok(profiled.render.profile.pacing.samples > 0);
   assert.ok(profiled.render.profile.cpu_submission.mean_ms >= 0);
-  const widgetsPage = 'settings,down,down,down,down,down,enter';
+  const widgetsPage = 'settings,down,down,down,down,enter,down,down';
   const widgets = await scenario('widgets-settings', widgetsPage);
   assert.deepEqual(widgets.focus, { Widget: 4 });
-  assert.ok(widgets.ui_text.includes('Widgets'));
+  assert.ok(widgets.ui_text.includes('Clock & widgets'));
   for (const title of ['Date', 'Greeting', 'Weather', 'Shortcuts', 'Inputs'])
     assert.ok(widgets.ui_text.includes(title));
   const greetingEditor = `${widgetsPage},down,enter,down,enter`;
@@ -346,7 +346,7 @@ try {
   assert.equal(renamedInput.focus, 'InputRename');
   assert.equal(renamedInput.preferences.input_names['com.webos.app.hdmi2'], 'Console');
   assert.ok(renamedInput.ui_text.includes('Clear name'));
-  const clockEditor = 'settings,down,enter,down,enter';
+  const clockEditor = 'settings,down,down,down,down,enter,enter';
   const timeFormat = await scenario('clock-time-format', `${clockEditor},down,enter`);
   assert.equal(timeFormat.subpage, 'TimeFormat');
   assert.deepEqual(timeFormat.focus, { Choice: 0 });
@@ -384,7 +384,7 @@ try {
   assert.equal(clockMedium.preferences.clock_size, 'medium');
   const system = await scenario(
     'system-settings',
-    'settings,down,down,down,down,down,down,down,right,down,down,down,down,down,down',
+    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down,down,down',
   );
   assert.deepEqual(system.focus, { Setting: 5 });
   assert.ok(system.ui_text.includes('Refresh apps & inputs'));
@@ -394,13 +394,13 @@ try {
   assert.ok(system.ui_text.includes('Reset icon cache'));
   const resetIcons = await scenario(
     'reset-icon-cache',
-    'settings,down,down,down,down,down,down,down,right,down,down,down,down,down,enter',
+    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down,down,enter',
   );
   assert.deepEqual(resetIcons.focus, { Setting: 9 });
   assert.deepEqual(resetIcons.preferences, system.preferences);
   const updatePreview = await scenario(
     'update-preview',
-    'settings,down,down,down,down,down,down,down,right',
+    'settings,down,down,down,down,down,down,down,down,right',
     ['--test-update-version', '99.0.0'],
   );
   assert.equal(updatePreview.focus, 'InstallUpdate');
@@ -409,7 +409,7 @@ try {
   assert.ok(updatePreview.ui_text.includes('Install 99.0.0'));
   const afterUpdatePreview = await scenario(
     'update-preview-cleared',
-    'settings,down,down,down,down,down,down,down,right',
+    'settings,down,down,down,down,down,down,down,down,right',
   );
   assert.equal(afterUpdatePreview.focus, 'CheckUpdates');
   assert.ok(!afterUpdatePreview.ui_text.includes('Update available'));
@@ -418,7 +418,7 @@ try {
   ).version;
   const latestPreview = await scenario(
     'update-current-preview',
-    'settings,down,down,down,down,down,down,down,right,enter',
+    'settings,down,down,down,down,down,down,down,down,right,enter',
     ['--test-update-version', currentVersion],
   );
   assert.equal(latestPreview.focus, 'CheckUpdates');
@@ -428,7 +428,7 @@ try {
   assert.ok(latestPreview.ui_text.includes('Check again'));
   assert.ok(latestPreview.ui_text.includes(`Current version: ${currentVersion} · Based on Luma`));
   assert.ok(!latestPreview.ui_text.some((label) => label.startsWith('Luma v')));
-  const textRenderingRow = 'settings,down,down,down,down,down,down,down,right,down,down,down';
+  const textRenderingRow = 'settings,down,down,down,down,down,down,down,down,right,down,down,down';
   const textRenderingFocus = await scenario('text-rendering-focus', textRenderingRow);
   assert.deepEqual(textRenderingFocus.focus, { Setting: 7 });
   assert.equal(textRenderingFocus.subpage, null);
@@ -542,7 +542,7 @@ try {
   );
   await fs.writeFile(preferences, JSON.stringify({ show_weather: false }));
   // #175: with the Back shortcut off, a held Back no longer opens Recent apps.
-  const backRecentsPath = 'settings,down,down,down,down,down,down,enter,enter';
+  const backRecentsPath = 'settings,down,down,down,down,down,down,down,enter,enter';
   const backRecentsOff = await scenario('back-recents-off', backRecentsPath);
   assert.deepEqual(backRecentsOff.focus, { Setting: 14 });
   assert.equal(backRecentsOff.preferences.back_recents, false);
@@ -555,7 +555,7 @@ try {
   assert.equal(heldWithRecents.modal, true);
   const gradientDisabled = await scenario(
     'wallpaper-gradient-disabled',
-    'settings,down,down,down,enter,up,up,right,right,enter',
+    'settings,down,down,down,enter,up,up,right,right,enter,enter',
   );
   assert.equal(gradientDisabled.focus, 'WallpaperGradient');
   assert.equal(gradientDisabled.preferences.wallpaper_gradient, false);
@@ -564,16 +564,16 @@ try {
   assert.equal(gradientRestored.preferences.wallpaper_gradient, false);
   const gradientEnabled = await scenario(
     'wallpaper-gradient-enabled',
-    'settings,down,down,down,enter,up,up,right,right,enter',
+    'settings,down,down,down,enter,up,up,right,right,enter,enter',
   );
   assert.equal(gradientEnabled.preferences.wallpaper_gradient, true);
   assert.equal(gradientEnabled.preferences.gradient_strength, 'light');
   assert.ok(gradientEnabled.ui_text.includes('Light'));
   const cycleEnabled = await scenario(
     'wallpaper-cycle-enabled',
-    'settings,down,down,down,enter,up,up,right,right,right,enter',
+    'settings,down,down,down,enter,up,up,right,right,enter,down,enter',
   );
-  assert.equal(cycleEnabled.subpage, null);
+  assert.equal(cycleEnabled.subpage, 'WallpaperOptions');
   assert.equal(cycleEnabled.focus, 'WallpaperCycle');
   assert.equal(cycleEnabled.preferences.wallpaper_cycle, true);
   assert.equal(cycleEnabled.preferences.cycle_interval, 'five_minutes');
@@ -597,14 +597,14 @@ try {
   await fs.writeFile(preferences, JSON.stringify(rotated));
   const cycleDisabled = await scenario(
     'wallpaper-cycle-disabled',
-    'settings,down,down,down,enter,up,up,right,right,right,enter,enter,enter,enter,enter',
+    'settings,down,down,down,enter,up,up,right,right,enter,down,enter,enter,enter,enter,enter',
   );
   assert.equal(cycleDisabled.preferences.wallpaper_cycle, false);
   assert.ok(cycleDisabled.ui_text.includes('Rotation'));
   await fs.writeFile(preferences, JSON.stringify({ show_weather: false }));
   const landingSetting = await scenario(
     'landing-setting',
-    'settings,down,enter,down,down,down,enter',
+    'settings,down,enter,down,enter',
   );
   assert.deepEqual(landingSetting.focus, { Setting: 11 });
   assert.equal(landingSetting.preferences.landing_layout, true);

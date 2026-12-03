@@ -1289,11 +1289,9 @@ fn background_sidebar_right_focuses_upload_and_ok_restores_the_applied_backgroun
     assert!(!state.preferences.wallpaper_cycle);
     assert!(state.overlay.is_none());
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperGradient);
+    assert_eq!(state.focus, Target::WallpaperOptions);
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperCycle);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperGradient);
+    assert_eq!(state.focus, Target::WallpaperOptions);
     state.direction(Direction::Left, &controls(&state));
     assert_eq!(state.focus, Target::UploadWallpaper);
     state.direction(Direction::Left, &controls(&state));
@@ -1776,6 +1774,11 @@ fn weather_location_keyboard_back_and_sidebar_routes_restore_focus() {
     state.focus = Target::Sidebar(crate::state::WIDGETS_SECTION);
     state.section = crate::state::WIDGETS_SECTION;
     state.activate();
+    // Clock & widgets opens on the clock, with the widget pages below it.
+    assert_eq!(state.focus, Target::Setting(1));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(crate::state::GLASS_CLOCK_ROW));
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Widget(4));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Widget(0));
@@ -2718,18 +2721,18 @@ fn widgets_group_existing_settings_and_restore_each_parent_without_changing_pref
     }]);
     let saved = serde_json::to_value(&state.preferences).unwrap();
     state.open(2);
-    assert_eq!(SECTION_ORDER.len(), 7);
+    assert_eq!(SECTION_ORDER.len(), 8);
     assert!(
         !controls(&state)
             .iter()
             .any(|control| control.target == Target::Setting(6))
     );
-    for _ in 0..5 {
+    for _ in 0..4 {
         state.direction(Direction::Down, &controls(&state));
     }
     assert_eq!(state.focus, Target::Sidebar(WIDGETS_SECTION));
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::Widget(4));
+    assert_eq!(state.focus, Target::Setting(1));
     let widget_order: Vec<_> = controls(&state)
         .into_iter()
         .filter_map(|control| match control.target {
@@ -2815,7 +2818,7 @@ fn widgets_are_localized_without_legacy_sidebar_entries() {
                 .iter()
                 .filter(|c| matches!(c.target, Target::Sidebar(_)))
                 .count(),
-            7
+            8
         );
         assert_eq!(
             page.controls
@@ -4165,6 +4168,7 @@ fn glass_clock_replaces_the_greeting_and_header_clock_on_home() {
     assert!(greeting_shown(&state));
     // General → Glass clock on Home.
     state.open(2);
+    state.section = crate::state::WIDGETS_SECTION;
     state.focus = Target::Setting(GLASS_CLOCK_ROW);
     assert!(
         drawn_texts(&state)
@@ -6071,8 +6075,9 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
     state.activate();
     assert_eq!(state.page, crate::state::Page::Settings);
     assert_eq!(state.focus, Target::Setting(crate::state::MUSIC_ROW));
+    assert_eq!(state.section, crate::state::MUSIC_SECTION);
     assert!(
-        crate::state::section_rows(crate::state::HOME_SECTION, &state.preferences)
+        crate::state::section_rows(crate::state::MUSIC_SECTION, &state.preferences)
             .contains(&crate::state::MUSIC_LEVEL_ROW)
     );
 }
@@ -6194,9 +6199,9 @@ fn the_music_source_chooser_lists_playlists_and_stations() {
     let mut state = ready();
     state.preferences.music = true;
     state.open(2);
-    state.section = crate::state::HOME_SECTION;
+    state.section = crate::state::MUSIC_SECTION;
     assert!(
-        crate::state::section_rows(crate::state::HOME_SECTION, &state.preferences)
+        crate::state::section_rows(crate::state::MUSIC_SECTION, &state.preferences)
             .contains(&crate::state::MUSIC_SOURCE_ROW)
     );
     state.focus = Target::Setting(crate::state::MUSIC_SOURCE_ROW);
@@ -6486,4 +6491,21 @@ fn the_tv_offset_is_read_from_the_c_library() {
     let offset = crate::system_offset().expect("an offset");
     assert!(offset.whole_seconds().abs() < 24 * 60 * 60);
     assert_eq!(offset.whole_seconds() % 60, 0);
+}
+
+#[test]
+fn settings_regroup_keeps_rows_in_their_new_sections_and_hides_idle_ones() {
+    use crate::state::{
+        AMBIENT_SECTION, HOME_SECTION, MUSIC_ROW, MUSIC_SECTION, POWER_ON_ROW, SCREEN_SAVER_ROW,
+        section_rows,
+    };
+    let mut preferences = crate::model::Preferences::default();
+    preferences.music = false;
+    assert_eq!(section_rows(MUSIC_SECTION, &preferences), [MUSIC_ROW]);
+    assert!(section_rows(HOME_SECTION, &preferences).contains(&POWER_ON_ROW));
+    assert!(!section_rows(HOME_SECTION, &preferences).contains(&MUSIC_ROW));
+    preferences.ambient_minutes = 0;
+    assert!(!section_rows(AMBIENT_SECTION, &preferences).contains(&SCREEN_SAVER_ROW));
+    preferences.ambient_minutes = 10;
+    assert!(section_rows(AMBIENT_SECTION, &preferences).contains(&SCREEN_SAVER_ROW));
 }

@@ -15,18 +15,20 @@ pub const SYSTEM_SECTION: usize = 3;
 pub const DRAWER_SECTION: usize = 4;
 pub const AMBIENT_SECTION: usize = 5;
 pub const CONTROLS_SECTION: usize = 6;
+pub const MUSIC_SECTION: usize = 7;
 /// Sidebar order, top to bottom. Section numbers stay stable; only their order is chosen here.
-pub const SECTION_ORDER: [usize; 7] = [
+pub const SECTION_ORDER: [usize; 8] = [
     HOME_SECTION,
     DRAWER_SECTION,
     BACKGROUND_SECTION,
-    AMBIENT_SECTION,
     WIDGETS_SECTION,
+    MUSIC_SECTION,
+    AMBIENT_SECTION,
     CONTROLS_SECTION,
     SYSTEM_SECTION,
 ];
 /// Sidebar labels, by section number.
-pub const SECTION_KEYS: [&str; 7] = [
+pub const SECTION_KEYS: [&str; 8] = [
     "settingsHome",
     "background",
     "widgets",
@@ -34,6 +36,7 @@ pub const SECTION_KEYS: [&str; 7] = [
     "settingsDrawer",
     "settingsAmbient",
     "settingsControls",
+    "settingsMusic",
 ];
 
 /// The setting rows each list section shows, in order (System lists its own below the update card).
@@ -41,15 +44,19 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
     let ui_sounds = preferences.ui_sounds;
     match section {
         HOME_SECTION => {
-            let mut rows = vec![
+            vec![
                 0,
-                1,
-                GLASS_CLOCK_ROW,
                 LANDING_ROW,
                 TILE_LIFT_ROW,
                 DIM_OTHERS_ROW,
-                MUSIC_ROW,
-            ];
+                POWER_ON_ROW,
+                MORE_APPS_ROW,
+            ]
+        }
+        // Clock & widgets: the clock rows sit above the widget pages (drawn by the view).
+        WIDGETS_SECTION => vec![1, GLASS_CLOCK_ROW],
+        MUSIC_SECTION => {
+            let mut rows = vec![MUSIC_ROW];
             if preferences.music {
                 rows.extend([
                     MUSIC_SOURCE_ROW,
@@ -58,7 +65,6 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
                     MUSIC_DISPLAY_ROW,
                 ]);
             }
-            rows.push(MORE_APPS_ROW);
             rows
         }
         DRAWER_SECTION => {
@@ -70,17 +76,15 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             }
             rows
         }
-        AMBIENT_SECTION => vec![
-            AMBIENT_ROW,
-            POWER_ON_ROW,
-            PIXEL_SHIFT_ROW,
-            DAY_NIGHT_ROW,
-            WALLPAPER_TINT_ROW,
-            WEATHER_EFFECTS_ROW,
-            HOLIDAYS_ROW,
-            HOLIDAY_REMINDERS_ROW,
-            SCREEN_SAVER_ROW,
-        ],
+        AMBIENT_SECTION => {
+            let mut rows = vec![AMBIENT_ROW];
+            // LG's screen saver only waits on ambient while ambient is on.
+            if preferences.ambient_minutes > 0 {
+                rows.push(SCREEN_SAVER_ROW);
+            }
+            rows.push(PIXEL_SHIFT_ROW);
+            rows
+        }
         CONTROLS_SECTION => {
             let mut rows = vec![BACK_RECENTS_ROW, QUICK_PANEL_ROW, UI_SOUNDS_ROW];
             if ui_sounds {
@@ -91,6 +95,20 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
         }
         _ => vec![],
     }
+}
+
+/// Background → Options: the wallpaper look rows below Gradient and Rotation.
+pub fn wallpaper_option_rows(preferences: &Preferences) -> Vec<usize> {
+    let mut rows = vec![
+        DAY_NIGHT_ROW,
+        WALLPAPER_TINT_ROW,
+        WEATHER_EFFECTS_ROW,
+        HOLIDAYS_ROW,
+    ];
+    if preferences.holiday_mode != crate::collections::HolidayMode::Off {
+        rows.push(HOLIDAY_REMINDERS_ROW);
+    }
+    rows
 }
 
 fn section_position(section: usize) -> usize {
@@ -322,6 +340,8 @@ pub enum Target {
     MoreSuggestions,
     WallpaperCycle,
     WallpaperGradient,
+    /// Background's Options button: opens gradient, rotation and the wallpaper look settings.
+    WallpaperOptions,
     UseBackground,
     DeleteBackground,
     InputMode(String),
@@ -483,6 +503,8 @@ pub enum Subpage {
     SpotlightRows,
     /// Where the background music comes from.
     MusicSource,
+    /// Background → Options: gradient, rotation and the wallpaper look settings.
+    WallpaperOptions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -3157,7 +3179,7 @@ impl State {
                     })
                     .unwrap_or(0),
             ),
-            WIDGETS_SECTION => Target::Widget(4),
+            WIDGETS_SECTION => Target::Setting(1),
             SYSTEM_SECTION if self.available_update.is_some() => Target::InstallUpdate,
             SYSTEM_SECTION => Target::CheckUpdates,
             section => Target::Setting(
@@ -3193,6 +3215,7 @@ impl State {
                 Target::Setting(SPOTLIGHT_ROWS_ROW)
             }
             Some(Subpage::MusicSource) => Target::Setting(MUSIC_SOURCE_ROW),
+            Some(Subpage::WallpaperOptions) => Target::WallpaperOptions,
             Some(Subpage::ClockFormat) => {
                 self.subpage = Some(Subpage::Clock);
                 Target::ClockFormat
@@ -3530,6 +3553,12 @@ impl State {
                 self.close_subpage();
                 return vec![];
             }
+            if self.subpage == Some(Subpage::WallpaperOptions)
+                && matches!(direction, Direction::Left)
+            {
+                self.close_subpage();
+                return vec![];
+            }
             if matches!(
                 self.focus,
                 Target::Setting(0 | 1 | 4 | 7)
@@ -3727,7 +3756,7 @@ impl State {
                     Direction::Up => {
                         self.focus(
                             if index == 2 {
-                                Target::WallpaperCycle
+                                Target::WallpaperOptions
                             } else if index == 1 {
                                 Target::UploadWallpaper
                             } else if index == 0 {
@@ -3866,26 +3895,14 @@ impl State {
                         },
                         controls,
                     ),
-                    Direction::Right => self.focus(Target::WallpaperGradient, controls),
+                    Direction::Right => self.focus(Target::WallpaperOptions, controls),
                 }
                 return vec![];
             }
-            if self.focus == Target::WallpaperGradient {
-                match direction {
-                    Direction::Right => self.focus(Target::WallpaperCycle, controls),
-                    Direction::Left => self.focus(Target::UploadWallpaper, controls),
-                    Direction::Up => self.focus(Target::Nav(2), controls),
-                    Direction::Down => self.focus(
-                        Target::Background(1.min(self.background_count().saturating_sub(1))),
-                        controls,
-                    ),
-                }
-                return vec![];
-            }
-            if self.focus == Target::WallpaperCycle {
+            if self.focus == Target::WallpaperOptions {
                 match direction {
                     Direction::Right => {}
-                    Direction::Left => self.focus(Target::WallpaperGradient, controls),
+                    Direction::Left => self.focus(Target::UploadWallpaper, controls),
                     Direction::Up => self.focus(Target::Nav(2), controls),
                     Direction::Down => self.focus(
                         Target::Background(2.min(self.background_count().saturating_sub(1))),
@@ -4570,7 +4587,7 @@ impl State {
             Target::Music(_) => {
                 self.music_panel = false;
                 self.open(2);
-                self.section = HOME_SECTION;
+                self.section = MUSIC_SECTION;
                 self.focus = Target::Setting(MUSIC_ROW);
             }
             Target::MusicNote => {
@@ -5056,6 +5073,12 @@ impl State {
             Target::Background(_) => {
                 self.options();
             }
+            Target::WallpaperOptions => {
+                self.subpage = Some(Subpage::WallpaperOptions);
+                self.focus = Target::WallpaperGradient;
+                self.scroll = 0.;
+                self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+            }
             Target::WallpaperCycle => {
                 (
                     self.preferences.wallpaper_cycle,
@@ -5337,6 +5360,7 @@ impl State {
                             Unit::Celsius
                         }
                     }
+                    Some(Subpage::WallpaperOptions) => return vec![],
                     Some(Subpage::MusicSource) => {
                         let Some((Some(source), _, _)) =
                             self.music_sources().into_iter().nth(index)

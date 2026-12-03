@@ -3776,7 +3776,9 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         } else {
             (row.rect.h - 29.12) / 2.
         };
+    // In Background → Options these are full-width rows, so their values size like any other.
     let compact_value_width = match row.target {
+        _ if state.subpage == Some(Subpage::WallpaperOptions) => None,
         Target::WallpaperCycle => Some(rotation_value_width(assets, state.preferences.language)),
         Target::WallpaperGradient => Some(gradient_value_width(assets, state.preferences.language)),
         _ => None,
@@ -3795,6 +3797,8 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         Target::UploadWallpaper | Target::WallpaperCycle | Target::DiscoverOpen
     ) {
         24.2
+    } else if row.target == Target::WallpaperOptions {
+        44.
     } else {
         64.
     };
@@ -3868,6 +3872,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
     let scrollable = !matches!(
         row.target,
         Target::UploadWallpaper
+            | Target::WallpaperOptions
             | Target::WallpaperCycle
             | Target::WallpaperGradient
             | Target::WallpaperCollection
@@ -4195,6 +4200,7 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::QuickPanel) => language.t("quickSettings"),
                 Some(Subpage::SpotlightRows) => language.t("spotlightRows"),
                 Some(Subpage::MusicSource) => language.t("musicSource"),
+                Some(Subpage::WallpaperOptions) => language.t("options"),
                 Some(Subpage::Language) => language.t("language"),
                 Some(Subpage::TextRendering) => language.t("textRendering"),
                 Some(Subpage::Collections) => language.t("collections"),
@@ -4268,7 +4274,12 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
 fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     let language = state.preferences.language;
     let s = state.scroll;
-    if let Some(subpage) = &state.subpage {
+    // Background → Options is a list of setting rows, drawn with the sections below.
+    if let Some(subpage) = state
+        .subpage
+        .as_ref()
+        .filter(|subpage| **subpage != Subpage::WallpaperOptions)
+    {
         let start = out.draw.len();
         if matches!(
             subpage,
@@ -4403,6 +4414,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             _ => vec![],
         };
         let options: Vec<(&str, Option<&str>, bool)> = match subpage {
+            Subpage::WallpaperOptions => vec![],
             Subpage::Collections | Subpage::MoveCollection(_) | Subpage::MusicSource => {
                 collection_rows
                     .iter()
@@ -4577,14 +4589,28 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
         0 => language.t("stateOff").to_owned(),
         minutes => language.format("minutesShort", &[("minutes", &minutes.to_string())]),
     };
+    let wallpaper_options = state.subpage == Some(Subpage::WallpaperOptions);
+    let clock_value = format!(
+        "{} · {}",
+        language.t(state.preferences.clock_style.label_key()),
+        language.t(state.preferences.clock_size.label_key())
+    );
     match state.section {
-        crate::state::HOME_SECTION
-        | crate::state::DRAWER_SECTION
-        | crate::state::AMBIENT_SECTION
-        | crate::state::CONTROLS_SECTION => {
+        section
+            if wallpaper_options
+                || matches!(
+                    section,
+                    crate::state::HOME_SECTION
+                        | crate::state::DRAWER_SECTION
+                        | crate::state::AMBIENT_SECTION
+                        | crate::state::CONTROLS_SECTION
+                        | crate::state::MUSIC_SECTION
+                        | WIDGETS_SECTION
+                ) =>
+        {
             let all = [
                 (0, "appNames", "type", None, true),
-                (1, "clock", "clock", None, true),
+                (1, "clock", "clock", Some(clock_value.as_str()), true),
                 (
                     BACK_RECENTS_ROW,
                     "backRecents",
@@ -4857,12 +4883,78 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     false,
                 ),
             ];
-            let order = crate::state::section_rows(state.section, &state.preferences);
+            let order = if wallpaper_options {
+                crate::state::wallpaper_option_rows(&state.preferences)
+            } else {
+                crate::state::section_rows(state.section, &state.preferences)
+            };
+            // Background → Options starts with the two buttons that used to sit above the gallery.
+            let lead = if wallpaper_options {
+                let gradient = language.t(if state.preferences.wallpaper_gradient {
+                    state.preferences.gradient_strength.label_key()
+                } else {
+                    "stateOff"
+                });
+                let rotation = language.t(if state.preferences.wallpaper_cycle {
+                    state.preferences.cycle_interval.label_key()
+                } else {
+                    "stateOff"
+                });
+                for (position, (target, key, icon, value)) in [
+                    (
+                        Target::WallpaperGradient,
+                        "wallpaperGradient",
+                        if state.preferences.wallpaper_gradient {
+                            "eye"
+                        } else {
+                            "eye-off"
+                        },
+                        gradient,
+                    ),
+                    (
+                        Target::WallpaperCycle,
+                        "wallpaperCycle",
+                        if state.preferences.wallpaper_cycle {
+                            "refresh"
+                        } else {
+                            "refresh-off"
+                        },
+                        rotation,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    row(
+                        out,
+                        state,
+                        assets,
+                        Row {
+                            target,
+                            rect: Rect::new(640., 164.8 + position as f32 * 84. - s, 1120., 72.),
+                            title: language.t(key),
+                            icon: Some(icon),
+                            value: Some(value),
+                            description: None,
+                            selected: false,
+                            chevron: false,
+                        },
+                    );
+                }
+                2
+            } else {
+                0
+            };
+            let shown = order
+                .iter()
+                .filter(|wanted| all.iter().any(|row| row.0 == **wanted))
+                .count();
             for (position, (index, key, icon, value, chevron)) in order
                 .iter()
                 .filter_map(|wanted| all.iter().find(|row| row.0 == *wanted).cloned())
                 .enumerate()
             {
+                let position = position + lead;
                 row(
                     out,
                     state,
@@ -4879,6 +4971,52 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     },
                 );
             }
+            if section == WIDGETS_SECTION && !wallpaper_options {
+                let on_off = |on: bool| language.t(if on { "stateOn" } else { "stateOff" });
+                let greeting_value = if state.preferences.show_greeting
+                    && !state.preferences.greeting_name.trim().is_empty()
+                {
+                    state.preferences.greeting_name.trim()
+                } else {
+                    on_off(state.preferences.show_greeting)
+                };
+                let weather_value = match &state.preferences.weather_location {
+                    Some(place) if state.preferences.show_weather => place.name.as_str(),
+                    _ => on_off(state.preferences.show_weather),
+                };
+                for (index, (widget, key, icon, value)) in [
+                    (
+                        4,
+                        "date",
+                        "clock",
+                        Some(on_off(state.preferences.show_date)),
+                    ),
+                    (0, "greeting", "type", Some(greeting_value)),
+                    (1, "weather", "weather-sun", Some(weather_value)),
+                    (2, "shortcuts", "sparkles", None),
+                    (3, "inputs", "input-hdmi", None),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let position = index + shown;
+                    row(
+                        out,
+                        state,
+                        assets,
+                        Row {
+                            target: Target::Widget(widget),
+                            rect: Rect::new(640., 164.8 + position as f32 * 84. - s, 1120., 72.),
+                            title: language.t(key),
+                            icon: Some(icon),
+                            value,
+                            description: None,
+                            selected: false,
+                            chevron: true,
+                        },
+                    );
+                }
+            }
         }
         1 => {
             let actions_start = out.draw.len();
@@ -4886,67 +5024,23 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             let upload_width = (assets.width(upload_label, text(20.8, 550, -0.02)) + 88.)
                 .ceil()
                 .min(520.);
-            let cycle_label = language.t("wallpaperCycle");
-            let gradient_label = language.t("wallpaperGradient");
-            let gradient_width = (assets.width(gradient_label, text(20.8, 550, -0.02))
-                + gradient_value_width(assets, language)
-                + 111.6)
+            let options_label = language.t("options");
+            let options_width = (assets.width(options_label, text(20.8, 550, -0.02)) + 120.)
                 .ceil()
-                .min(400.);
-            let cycle_width = (assets.width(cycle_label, text(20.8, 550, -0.02))
-                + rotation_value_width(assets, language)
-                + 111.6)
-                .ceil()
-                .min(520.);
+                .min(360.);
             row(
                 out,
                 state,
                 assets,
                 Row {
-                    target: Target::WallpaperCycle,
-                    rect: Rect::new(1760. - cycle_width, 164.8, cycle_width, 64.),
-                    title: cycle_label,
-                    icon: Some(if state.preferences.wallpaper_cycle {
-                        "refresh"
-                    } else {
-                        "refresh-off"
-                    }),
-                    value: Some(language.t(if state.preferences.wallpaper_cycle {
-                        state.preferences.cycle_interval.label_key()
-                    } else {
-                        "stateOff"
-                    })),
+                    target: Target::WallpaperOptions,
+                    rect: Rect::new(1760. - options_width, 164.8, options_width, 64.),
+                    title: options_label,
+                    icon: Some("settings"),
+                    value: None,
                     description: None,
                     selected: false,
-                    chevron: false,
-                },
-            );
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::WallpaperGradient,
-                    rect: Rect::new(
-                        1760. - cycle_width - 20. - gradient_width,
-                        164.8,
-                        gradient_width,
-                        64.,
-                    ),
-                    title: gradient_label,
-                    icon: Some(if state.preferences.wallpaper_gradient {
-                        "eye"
-                    } else {
-                        "eye-off"
-                    }),
-                    value: Some(language.t(if state.preferences.wallpaper_gradient {
-                        state.preferences.gradient_strength.label_key()
-                    } else {
-                        "stateOff"
-                    })),
-                    description: None,
-                    selected: false,
-                    chevron: false,
+                    chevron: true,
                 },
             );
             row(
@@ -4956,7 +5050,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 Row {
                     target: Target::UploadWallpaper,
                     rect: Rect::new(
-                        1760. - cycle_width - 40. - gradient_width - upload_width,
+                        1760. - options_width - 20. - upload_width,
                         164.8,
                         upload_width,
                         64.,
@@ -4980,9 +5074,8 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 0.
             };
             let collection_room = 1760.
-                - cycle_width
-                - 60.
-                - gradient_width
+                - options_width
+                - 40.
                 - upload_width
                 - 640.
                 - if state.unsplash_ready {
@@ -5108,34 +5201,6 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 out.control(Target::Background(index), rect, true);
             }
             out.draw.extend(actions);
-        }
-        WIDGETS_SECTION => {
-            for (index, (widget, key, icon)) in [
-                (4, "date", "clock"),
-                (0, "greeting", "type"),
-                (1, "weather", "weather-sun"),
-                (2, "shortcuts", "sparkles"),
-                (3, "inputs", "input-hdmi"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                row(
-                    out,
-                    state,
-                    assets,
-                    Row {
-                        target: Target::Widget(widget),
-                        rect: Rect::new(640., 164.8 + index as f32 * 84. - s, 1120., 72.),
-                        title: language.t(key),
-                        icon: Some(icon),
-                        value: None,
-                        description: None,
-                        selected: false,
-                        chevron: true,
-                    },
-                );
-            }
         }
         SYSTEM_SECTION => {
             let rect = Rect::new(640., 164.8 - s, 1120., 220.);
@@ -6788,7 +6853,7 @@ mod tests {
                     .iter()
                     .filter_map(|draw| match draw {
                         Draw::Text(label, rect, style, color, _)
-                            if (rect.y - (356.3 + 2. * 84.)).abs() < 0.001 =>
+                            if (rect.y - (356.3 + 84.)).abs() < 0.001 =>
                         {
                             Some((label, rect, style, color))
                         }
@@ -6806,7 +6871,7 @@ mod tests {
                     .iter()
                     .filter_map(|draw| match draw {
                         Draw::TintedImage(_, rect, _, _, color)
-                            if (rect.y - (359.8 + 2. * 84.)).abs() < 0.001 =>
+                            if (rect.y - (359.8 + 84.)).abs() < 0.001 =>
                         {
                             assert_eq!(color, parts[0].3);
                             Some(rect)
@@ -6858,11 +6923,12 @@ mod tests {
     }
 
     #[test]
-    fn auto_rotation_keeps_a_compact_gap_and_right_aligned_state() {
+    fn rotation_in_options_keeps_its_state_right_aligned() {
         let assets = assets();
         let mut state = State::new(Preferences::default());
         state.open(2);
         state.section = 1;
+        state.subpage = Some(Subpage::WallpaperOptions);
         let label = state.preferences.language.t("wallpaperCycle");
         let label_width = assets.width(label, text(20.8, 550, -0.02));
         for enabled in [false, true] {
@@ -6900,8 +6966,8 @@ mod tests {
                 .unwrap();
             assert!(style.align_right);
             assert!((button.x + button.w - value.x - value.w - 24.2).abs() < 0.001);
-            assert!((24. ..25.).contains(&(value.x - title.x - label_width)));
-            assert!(button.w < 320.);
+            assert!(value.x > title.x + label_width);
+            assert_eq!(button.w, 1120.);
         }
     }
 
