@@ -1277,6 +1277,19 @@ fn run() -> Result<(), String> {
                 wallpapers::Event::MusicPlaylists(result) => state.music_playlists_loaded(result),
                 wallpapers::Event::SeerrInfo(key, info) => state.seerr_info(&key, info),
                 wallpapers::Event::SeerrRequested(key, sent) => state.seerr_requested(&key, sent),
+                wallpapers::Event::Tmdb(key, found) => {
+                    let pending = state.nuvio_tmdb(&key, found);
+                    running &= effects(
+                        pending,
+                        &mut state,
+                        &platform,
+                        &preferences_path,
+                        &weather_service,
+                        &wallpaper_service,
+                        &webhook_service,
+                        &updates,
+                    );
+                }
                 wallpapers::Event::SuggestionAdded(id, result) => {
                     state.suggestion_added(&id, result)
                 }
@@ -1346,6 +1359,7 @@ fn run() -> Result<(), String> {
         for ask in state.take_seerr_asks() {
             match ask {
                 state::SeerrAsk::Info(key) => wallpaper_service.seerr_info(key),
+                state::SeerrAsk::Tmdb(key) => wallpaper_service.tmdb(key),
                 state::SeerrAsk::Request(key, show, tmdb, seasons) => {
                     wallpaper_service.seerr_request(key, show, tmdb, seasons)
                 }

@@ -840,6 +840,8 @@ pub struct Preferences {
     pub spotlight_hidden: Vec<String>,
     /// Spotlight's showcase layout: the chosen title's art and description above one row.
     pub spotlight_showcase: bool,
+    /// Spotlight titles not in the library or on a service open in Nuvio Native (else Plex).
+    pub spotlight_nuvio: bool,
     /// Background music from the user's Plex library while Lume is on screen.
     pub music: bool,
     /// The music's loudness, 0 to 1.
@@ -941,6 +943,7 @@ impl Default for Preferences {
             dim_others: false,
             spotlight_order: Vec::new(),
             spotlight_showcase: false,
+            spotlight_nuvio: false,
             music: false,
             music_level: 0.5,
             music_when: MusicWhen::Both,

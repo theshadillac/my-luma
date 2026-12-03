@@ -6511,3 +6511,91 @@ fn settings_regroup_keeps_rows_in_their_new_sections_and_hides_idle_ones() {
     preferences.ambient_minutes = 10;
     assert!(section_rows(AMBIENT_SECTION, &preferences).contains(&SCREEN_SAVER_ROW));
 }
+
+#[test]
+fn titles_nowhere_else_can_open_in_nuvio_by_their_tmdb_id() {
+    use crate::seerr::{Info, Status};
+    use crate::state::{CardDestination, NUVIO_APP, PLEX_APP, SeerrAction, SeerrAsk};
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.spotlight_open = true;
+    state.page = crate::state::Page::Apps;
+    let discover = "5d77682954f42c001f8c2a6b";
+    state.spotlight_loaded(Ok(vec![crate::plex::Row {
+        id: "a".into(),
+        title: "A".into(),
+        service: None,
+        items: vec![crate::plex::Item {
+            key: discover.into(),
+            title: "The Shawshank Redemption".into(),
+            ..Default::default()
+        }],
+    }]));
+    let destination = |state: &State| {
+        let row = &state.spotlight.rows[0];
+        match state.card_destination(row, &row.items[0]) {
+            CardDestination::Nuvio(key) => Some(key),
+            CardDestination::Plex => None,
+            _ => panic!("unexpected destination"),
+        }
+    };
+    // Off by default, and only with Nuvio installed.
+    assert_eq!(destination(&state), None);
+    state.preferences.spotlight_nuvio = true;
+    assert_eq!(destination(&state), None);
+    let mut nuvio = state.inventory.apps[0].clone();
+    nuvio.id = NUVIO_APP.into();
+    state.inventory.apps.push(nuvio);
+    assert_eq!(destination(&state), Some(discover.to_string()));
+    // OK looks up the TMDB id, then opens Nuvio on it (movies 1e9 + id, shows 2e9 + id).
+    state.focus = Target::SpotlightCard(0, 0);
+    assert_eq!(state.activate(), vec![]);
+    assert_eq!(
+        state.take_seerr_asks(),
+        vec![SeerrAsk::Tmdb(discover.into())]
+    );
+    assert_eq!(state.nuvio_tmdb("other", Ok((false, 1))), vec![]);
+    assert_eq!(
+        state.nuvio_tmdb(discover, Ok((false, 278))),
+        vec![Effect::LaunchTitle(
+            NUVIO_APP.into(),
+            serde_json::json!({"plex": {"ratingKey": "1000000278", "action": "open"}})
+        )]
+    );
+    // Asked once: a late second answer does nothing.
+    assert_eq!(state.nuvio_tmdb(discover, Ok((false, 278))), vec![]);
+    // Plex not knowing the id falls back to Plex.
+    state.activate();
+    state.take_seerr_asks();
+    assert_eq!(
+        state.nuvio_tmdb(discover, Err("no id".into())),
+        vec![Effect::Launch(PLEX_APP.into())]
+    );
+    // The long-press panel offers Watch in Nuvio, using Seerr's TMDB id straight away.
+    state.preferences.spotlight_nuvio = false;
+    state.hold();
+    state.take_seerr_asks();
+    state.seerr_info(
+        discover,
+        Ok(Info {
+            show: true,
+            tmdb: 1396,
+            status: Status::Available,
+            seasons: vec![1],
+        }),
+    );
+    let actions = state.seerr_actions();
+    assert_eq!(actions, vec![SeerrAction::Nuvio, SeerrAction::Close]);
+    assert!(scene(&state).draw.iter().any(
+        |draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == "Watch in Nuvio")
+    ));
+    state.focus = Target::SeerrAction(0);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::LaunchTitle(
+            NUVIO_APP.into(),
+            serde_json::json!({"plex": {"ratingKey": "2000001396", "action": "open"}})
+        )]
+    );
+    assert!(state.overlay.is_none());
+}

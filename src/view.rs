@@ -3416,17 +3416,20 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
                 crate::state::CardDestination::Service(offer, _) => offer.logo.as_ref(),
                 _ => None,
             };
-            let plxnative = matches!(destination, crate::state::CardDestination::PlxNative(_))
-                .then(|| {
-                    state
-                        .inventory
-                        .apps
-                        .iter()
-                        .find(|app| app.id == crate::state::PLXNATIVE_APP)
-                        .and_then(|app| app.icon.as_ref())
-                        .and_then(|source| assets.artwork.get(source))
-                })
-                .flatten();
+            let opener = match destination {
+                crate::state::CardDestination::PlxNative(_) => Some(crate::state::PLXNATIVE_APP),
+                crate::state::CardDestination::Nuvio(_) => Some(crate::state::NUVIO_APP),
+                _ => None,
+            };
+            let plxnative = opener.and_then(|id| {
+                state
+                    .inventory
+                    .apps
+                    .iter()
+                    .find(|app| app.id == id)
+                    .and_then(|app| app.icon.as_ref())
+                    .and_then(|source| assets.artwork.get(source))
+            });
             match (offer_logo, plxnative) {
                 (Some(logo), _) => {
                     out.shadow(badge, 10., 8., 2., 0.35);
@@ -4741,6 +4744,17 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     false,
                 ),
                 (SPOTLIGHT_ROWS_ROW, "spotlightRows", "eye", None, true),
+                (
+                    crate::state::SPOTLIGHT_NUVIO_ROW,
+                    "spotlightOthers",
+                    "grid",
+                    Some(if state.preferences.spotlight_nuvio {
+                        "Nuvio"
+                    } else {
+                        "Plex"
+                    }),
+                    false,
+                ),
                 (
                     SPOTLIGHT_LAYOUT_ROW,
                     "spotlightLayout",
@@ -6293,6 +6307,7 @@ fn seerr_panel(out: &mut Scene, state: &State, assets: &Assets) {
                 language.format("seerrRequestSeason", &[("season", &season.to_string())])
             }
             SeerrAction::All => language.t("seerrRequestAll").to_owned(),
+            SeerrAction::Nuvio => language.t("watchInNuvio").to_owned(),
             SeerrAction::Close => language.t("close").to_owned(),
         };
         let primary = !matches!(action, SeerrAction::Close);

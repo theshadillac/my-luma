@@ -1230,7 +1230,7 @@ fn tmdb_of(metadata: &Value) -> Option<(bool, u64)> {
 }
 
 /// Discover's ids are 24 hex digits; the home server's are numbers.
-fn discover_key(key: &str) -> bool {
+pub fn discover_key(key: &str) -> bool {
     key.len() == 24 && key.chars().all(|c| c.is_ascii_hexdigit())
 }
 

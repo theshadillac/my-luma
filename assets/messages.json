@@ -6764,5 +6764,39 @@
     "sv": "Musik",
     "cs": "Hudba",
     "ca": "Música"
+  },
+  "spotlightOthers": {
+    "en": "Not in Plex or your services",
+    "de": "Nicht in Plex oder deinen Diensten",
+    "es": "Fuera de Plex y tus servicios",
+    "zh": "不在 Plex 或你的服务中",
+    "zh-tw": "不在 Plex 或你的服務中",
+    "pt": "Fora do Plex e dos seus serviços",
+    "it": "Non in Plex né nei tuoi servizi",
+    "ru": "Нет в Plex и ваших сервисах",
+    "pl": "Poza Plex i Twoimi serwisami",
+    "fr": "Hors de Plex et de vos services",
+    "vi": "Không có trong Plex hoặc dịch vụ của bạn",
+    "nl": "Niet in Plex of je diensten",
+    "sv": "Inte i Plex eller dina tjänster",
+    "cs": "Mimo Plex a vaše služby",
+    "ca": "Fora de Plex i dels teus serveis"
+  },
+  "watchInNuvio": {
+    "en": "Watch in Nuvio",
+    "de": "In Nuvio ansehen",
+    "es": "Ver en Nuvio",
+    "zh": "在 Nuvio 中观看",
+    "zh-tw": "在 Nuvio 中觀看",
+    "pt": "Assistir no Nuvio",
+    "it": "Guarda su Nuvio",
+    "ru": "Смотреть в Nuvio",
+    "pl": "Oglądaj w Nuvio",
+    "fr": "Regarder dans Nuvio",
+    "vi": "Xem trên Nuvio",
+    "nl": "Kijken in Nuvio",
+    "sv": "Titta i Nuvio",
+    "cs": "Sledovat v Nuvio",
+    "ca": "Mira-ho a Nuvio"
   }
 }

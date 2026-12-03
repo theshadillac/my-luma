@@ -117,6 +117,8 @@ pub enum Event {
     MusicPlaylists(Result<Vec<crate::plex::Playlist>, String>),
     /// What Seerr knows of a Spotlight title (by its key), or why it can't say.
     SeerrInfo(String, Result<crate::seerr::Info, String>),
+    /// A Discover title's kind (true for a show) and TMDB id, for Nuvio.
+    Tmdb(String, Result<(bool, u64), String>),
     /// A Seerr request was sent for a title (by its key), or why it wasn't.
     SeerrRequested(String, Result<(), String>),
 }
@@ -143,6 +145,7 @@ enum Command {
     MusicPlaylists,
     /// Ask Seerr about a Spotlight title (by its Discover key).
     SeerrInfo(String),
+    Tmdb(String),
     /// Request a title from Seerr: its key, whether it's a show, its TMDB id and the seasons
     /// (none for all).
     SeerrRequest(String, bool, u64, Option<Vec<u32>>),
@@ -245,6 +248,11 @@ impl Service {
     /// Asks Seerr about a Spotlight title; answered by `Event::SeerrInfo`.
     pub fn seerr_info(&self, key: String) {
         let _ = self.wake.send(Command::SeerrInfo(key));
+    }
+
+    /// Looks up a Discover title's TMDB id; answered by `Event::Tmdb`.
+    pub fn tmdb(&self, key: String) {
+        let _ = self.wake.send(Command::Tmdb(key));
     }
 
     /// Requests a title from Seerr; answered by `Event::SeerrRequested`.
@@ -804,6 +812,10 @@ fn worker(
                 .tmdb(&key)
                 .and_then(|(show, tmdb)| seerr.info(show, tmdb));
             sender.send(Event::SeerrInfo(key, info)).is_ok()
+        }
+        Command::Tmdb(key) => {
+            let found = plex.tmdb(&key);
+            sender.send(Event::Tmdb(key, found)).is_ok()
         }
         Command::SeerrRequest(key, show, tmdb, seasons) => {
             let sent = seerr.request(show, tmdb, seasons.as_deref());

@@ -73,6 +73,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
                 rows.push(SPOTLIGHT_FIRST_ROW);
                 rows.push(SPOTLIGHT_ROWS_ROW);
                 rows.push(SPOTLIGHT_LAYOUT_ROW);
+                rows.push(SPOTLIGHT_NUVIO_ROW);
             }
             rows
         }
@@ -158,6 +159,8 @@ pub const DIM_OTHERS_ROW: usize = 34;
 pub const SPOTLIGHT_ROWS_ROW: usize = 35;
 /// App drawer: Spotlight's layout, rows or showcase.
 pub const SPOTLIGHT_LAYOUT_ROW: usize = 36;
+/// App drawer row: where Spotlight titles not in Plex or on a service open (Plex or Nuvio).
+pub const SPOTLIGHT_NUVIO_ROW: usize = 43;
 /// Home: background music, and (when on) when it plays, its level and how it shows.
 pub const MUSIC_ROW: usize = 37;
 pub const MUSIC_WHEN_ROW: usize = 38;
@@ -167,6 +170,9 @@ pub const MUSIC_SOURCE_ROW: usize = 41;
 pub const SCREEN_SAVER_ROW: usize = 42;
 /// The Plex app on LG TVs, opened from a Spotlight card.
 pub const PLEX_APP: &str = "cdp-30";
+/// Nuvio Native (a PlxNative fork for Stremio addons). Its launch link takes a numeric
+/// ratingKey; its built-in server names TMDB titles 1e9 + id (movies) and 2e9 + id (shows).
+pub const NUVIO_APP: &str = "com.nuvionative.app";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
 pub const PLXNATIVE_APP: &str = "com.beb.plxnative";
 
@@ -463,6 +469,8 @@ pub enum SeerrAction {
     Movie,
     Latest(u32),
     All,
+    /// Open the title in Nuvio Native.
+    Nuvio,
     Close,
 }
 
@@ -470,6 +478,8 @@ pub enum SeerrAction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SeerrAsk {
     Info(String),
+    /// Look up a Discover title's TMDB id, to open it in Nuvio.
+    Tmdb(String),
     Request(String, bool, u64, Option<Vec<u32>>),
 }
 
@@ -634,6 +644,8 @@ pub struct State {
     pub seerr: Option<SeerrPanel>,
     /// Work the Seerr panel asked for, for the main loop to pass on.
     seerr_asks: Vec<SeerrAsk>,
+    /// The Discover title waiting for its TMDB id before it opens in Nuvio.
+    nuvio_pending: Option<String>,
     pub music_request: Option<bool>,
     /// The user's Plex music playlists, once asked for (or why they couldn't be listed).
     pub music_playlists: Option<Result<Vec<crate::plex::Playlist>, String>>,
@@ -700,6 +712,7 @@ impl State {
             music_sources_open: false,
             seerr: None,
             seerr_asks: Vec::new(),
+            nuvio_pending: None,
             music_request: None,
             music_playlists: None,
             music_playlists_wanted: false,
@@ -2025,7 +2038,51 @@ impl State {
         if let Some((offer, app)) = self.card_offer(row, item) {
             return CardDestination::Service(offer, app);
         }
-        plxnative.map_or(CardDestination::Plex, CardDestination::PlxNative)
+        match plxnative {
+            Some(params) => CardDestination::PlxNative(params),
+            None if self.nuvio_opens(item) && self.preferences.spotlight_nuvio => {
+                CardDestination::Nuvio(item.key.clone())
+            }
+            None => CardDestination::Plex,
+        }
+    }
+
+    /// Whether Nuvio can open this card: it's installed and the card is a Discover title not
+    /// on the user's server (Nuvio finds it by its TMDB id).
+    pub fn nuvio_opens(&self, item: &crate::plex::Item) -> bool {
+        item.library_key.is_none()
+            && crate::plex::discover_key(&item.key)
+            && self.inventory.apps.iter().any(|app| app.id == NUVIO_APP)
+    }
+
+    /// Nuvio's launch params for a TMDB title.
+    pub fn nuvio_params(show: bool, tmdb: u64) -> serde_json::Value {
+        let base: u64 = if show { 2_000_000_000 } else { 1_000_000_000 };
+        serde_json::json!({"plex": {"ratingKey": (base + tmdb).to_string(), "action": "open"}})
+    }
+
+    /// Asks for a Discover title's TMDB id; `nuvio_tmdb` opens it once it arrives.
+    fn open_in_nuvio_later(&mut self, key: String) {
+        self.seerr_asks.push(SeerrAsk::Tmdb(key.clone()));
+        self.nuvio_pending = Some(key);
+    }
+
+    /// The TMDB id of the title waiting for Nuvio: open it there, or in Plex if Plex didn't know it.
+    pub fn nuvio_tmdb(&mut self, key: &str, tmdb: Result<(bool, u64), String>) -> Vec<Effect> {
+        if self.nuvio_pending.as_deref() != Some(key) {
+            return vec![];
+        }
+        self.nuvio_pending = None;
+        match tmdb {
+            Ok((show, id)) => vec![Effect::LaunchTitle(
+                NUVIO_APP.into(),
+                Self::nuvio_params(show, id),
+            )],
+            Err(error) => {
+                self.notify(error);
+                vec![Effect::Launch(PLEX_APP.to_string())]
+            }
+        }
     }
 
     /// The first of a card's services whose app is installed, with that app's id.
@@ -2333,6 +2390,13 @@ impl State {
             } else if open {
                 actions.push(SeerrAction::Movie);
             }
+        }
+        if let Some(panel) = &self.seerr
+            && matches!(panel.phase, SeerrPhase::Ready(_) | SeerrPhase::Failed(_))
+            && crate::plex::discover_key(&panel.key)
+            && self.inventory.apps.iter().any(|app| app.id == NUVIO_APP)
+        {
+            actions.push(SeerrAction::Nuvio);
         }
         actions.push(SeerrAction::Close);
         actions
@@ -4561,6 +4625,24 @@ impl State {
                 let Some(panel) = self.seerr.as_mut() else {
                     return vec![];
                 };
+                if action == Some(SeerrAction::Nuvio) {
+                    let known = match &panel.phase {
+                        SeerrPhase::Ready(info) => Some((info.show, info.tmdb)),
+                        _ => None,
+                    };
+                    let key = panel.key.clone();
+                    self.close_seerr();
+                    return match known {
+                        Some((show, tmdb)) => vec![Effect::LaunchTitle(
+                            NUVIO_APP.into(),
+                            Self::nuvio_params(show, tmdb),
+                        )],
+                        None => {
+                            self.open_in_nuvio_later(key);
+                            vec![]
+                        }
+                    };
+                }
                 let SeerrPhase::Ready(info) = &panel.phase else {
                     self.close_seerr();
                     return vec![];
@@ -4631,6 +4713,10 @@ impl State {
                     },
                     CardDestination::PlxNative(params) => {
                         Effect::LaunchTitle(PLXNATIVE_APP.into(), params)
+                    }
+                    CardDestination::Nuvio(key) => {
+                        self.open_in_nuvio_later(key);
+                        return vec![];
                     }
                     CardDestination::Plex => Effect::Launch(PLEX_APP.to_string()),
                 }];
@@ -5026,6 +5112,9 @@ impl State {
                     }
                     SPOTLIGHT_LAYOUT_ROW => {
                         self.preferences.spotlight_showcase = !self.preferences.spotlight_showcase;
+                    }
+                    SPOTLIGHT_NUVIO_ROW => {
+                        self.preferences.spotlight_nuvio = !self.preferences.spotlight_nuvio;
                     }
                     SPOTLIGHT_ROW => {
                         self.preferences.spotlight = !self.preferences.spotlight;
@@ -5716,6 +5805,8 @@ pub enum CardDestination<'a> {
     Service(&'a crate::plex::Offer, String),
     /// PlxNative, with its launch params.
     PlxNative(serde_json::Value),
+    /// Nuvio Native, once the Discover title's TMDB id is known.
+    Nuvio(String),
     Plex,
 }
 
