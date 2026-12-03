@@ -122,7 +122,10 @@ try {
   for (const key of ['moreApps', 'favorites', 'inputsHeading', 'evening', 'setWeatherLocation'])
     contains(german, key, 'de');
   assert.ok(german.ui_text.includes('Netflix'), 'Installed app names stay intact');
-  const persisted = await scenario('de-settings', 'settings,down,down,down,down,down,down,down,down');
+  const persisted = await scenario(
+    'de-settings',
+    'settings,down,down,down,down,down,down,down,down',
+  );
   assert.equal(persisted.preferences.language, 'de');
   contains(persisted, 'language', 'de');
 

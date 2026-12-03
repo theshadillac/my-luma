@@ -602,10 +602,7 @@ try {
   assert.equal(cycleDisabled.preferences.wallpaper_cycle, false);
   assert.ok(cycleDisabled.ui_text.includes('Rotation'));
   await fs.writeFile(preferences, JSON.stringify({ show_weather: false }));
-  const landingSetting = await scenario(
-    'landing-setting',
-    'settings,down,enter,down,enter',
-  );
+  const landingSetting = await scenario('landing-setting', 'settings,down,enter,down,enter');
   assert.deepEqual(landingSetting.focus, { Setting: 11 });
   assert.equal(landingSetting.preferences.landing_layout, true);
   assert.ok(landingSetting.ui_text.includes('Wallpaper-first Home'));
