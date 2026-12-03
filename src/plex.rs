@@ -138,6 +138,10 @@ pub const DEFAULT_HIDDEN: [&str; 8] = [
 pub const CONTINUE_ID: &str = "lume.continue";
 pub const TOP_RATED: &str = "lume.top-rated";
 pub const MOST_PLAYED: &str = "lume.most-played";
+/// The user's whole Plex watchlist, most recently added first.
+pub const WATCHLIST_ID: &str = "lume.watchlist";
+pub const WATCHLIST: &str = "My watchlist";
+
 pub const NETWORKS_ID: &str = "lume.networks";
 /// Services always asked for, in this order, even when Plex's home doesn't list them.
 const WANTED_SERVICES: [(&str, &str); 2] = [
@@ -435,6 +439,13 @@ impl Client {
                     self.server = None;
                     local_error = Some(error);
                 }
+            }
+        }
+        self.available.push((WATCHLIST_ID.into(), WATCHLIST.into()));
+        if shown(WATCHLIST_ID) {
+            match self.watchlist(&token) {
+                Ok(listed) => rows.push(row(WATCHLIST_ID, WATCHLIST, None, listed)),
+                Err(error) => eprintln!("Luma spotlight: watchlist: {error}"),
             }
         }
         let (discovered, listed) = self.discover_rows(&token, &shown);
@@ -795,6 +806,19 @@ impl Client {
             })
             .collect();
         (rows, listed)
+    }
+
+    /// The user's Plex watchlist, newest additions first (Plex's own order if it won't sort).
+    fn watchlist(&self, token: &str) -> Result<Vec<Item>, String> {
+        let path = "/library/sections/watchlist/all";
+        let list = self
+            .get_json(
+                &discover_base(),
+                token,
+                &format!("{path}?sort=watchlistedAt:desc"),
+            )
+            .or_else(|_| self.get_json(&discover_base(), token, path))?;
+        Ok(items(&list))
     }
 
     /// From the user's own movie and TV libraries: top rated not yet watched, most played.
