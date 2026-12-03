@@ -6499,8 +6499,10 @@ fn settings_regroup_keeps_rows_in_their_new_sections_and_hides_idle_ones() {
         AMBIENT_SECTION, HOME_SECTION, MUSIC_ROW, MUSIC_SECTION, POWER_ON_ROW, SCREEN_SAVER_ROW,
         section_rows,
     };
-    let mut preferences = crate::model::Preferences::default();
-    preferences.music = false;
+    let mut preferences = crate::model::Preferences {
+        music: false,
+        ..Default::default()
+    };
     assert_eq!(section_rows(MUSIC_SECTION, &preferences), [MUSIC_ROW]);
     assert!(section_rows(HOME_SECTION, &preferences).contains(&POWER_ON_ROW));
     assert!(!section_rows(HOME_SECTION, &preferences).contains(&MUSIC_ROW));
