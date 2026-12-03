@@ -6640,7 +6640,8 @@ fn discover_page(out: &mut Scene, state: &State, assets: &Assets) {
             c(0xffffff, if owner.is_some() { 0.85 } else { 0.6 }),
             false,
         );
-        out.control(Target::Suggestion(index), rect, false);
+        // Scrollable, so moving focus through a long list keeps the card in view.
+        out.control(Target::Suggestion(index), rect, true);
     }
     let rows = discover.photos.len().div_ceil(4) as f32;
     let more = if discover.loading {

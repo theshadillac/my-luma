@@ -1617,7 +1617,7 @@ impl State {
         Rect::new(64., 108.8, 1792., 1080. - 108.8)
     }
 
-    fn scroll_bottom(&self) -> f32 {
+    pub(crate) fn scroll_bottom(&self) -> f32 {
         let viewport = self.content_viewport();
         viewport.y + viewport.h
             - if self.page == Page::Settings {
@@ -2981,6 +2981,13 @@ impl State {
                     && start < self.discover.photos.len()
                 {
                     self.focus = Target::Suggestion(start);
+                    // Bring the first new photo fully into view (the card is taller than the
+                    // More suggestions button it replaces). Matches discover_page's grid.
+                    let bottom = 212. + (start / 4) as f32 * (149. + 44.) + 149. + 30.;
+                    let visible = self.scroll_bottom();
+                    if bottom - self.scroll > visible {
+                        self.scroll = bottom - visible;
+                    }
                 }
             }
             Err(error) => self.discover.error = Some(error),
@@ -3798,14 +3805,20 @@ impl State {
                             self.focus(Target::Suggestion(index + 1), controls)
                         }
                     }
-                    (Target::Suggestion(index), Direction::Up) => self.focus(
-                        if index < 4 {
-                            Target::Nav(2)
-                        } else {
-                            Target::Suggestion(index - 4)
-                        },
-                        controls,
-                    ),
+                    (Target::Suggestion(index), Direction::Up) => {
+                        self.focus(
+                            if index < 4 {
+                                Target::Nav(2)
+                            } else {
+                                Target::Suggestion(index - 4)
+                            },
+                            controls,
+                        );
+                        // The first row brings the heading back too.
+                        if (4..8).contains(&index) {
+                            self.scroll = 0.;
+                        }
+                    }
                     (Target::Suggestion(index), Direction::Down) => self.focus(
                         if index + 4 < count {
                             Target::Suggestion(index + 4)

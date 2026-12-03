@@ -1100,6 +1100,34 @@ fn discover_suggests_unsplash_photos_for_the_collection_and_adds_them() {
         Target::Suggestion(24),
         "focus moves to the first new photo"
     );
+    // The new photo is fully on screen, and moving through the grid scrolls with focus.
+    let card = |state: &State, index: usize| {
+        controls(state)
+            .into_iter()
+            .find(|c| c.target == Target::Suggestion(index))
+            .unwrap()
+            .rect
+    };
+    assert!(card(&state, 24).y + card(&state, 24).h <= state.scroll_bottom());
+    for _ in 0..6 {
+        state.direction(Direction::Up, &controls(&state));
+        let focused = match state.focus {
+            Target::Suggestion(index) => index,
+            ref other => panic!("left the grid: {other:?}"),
+        };
+        let rect = card(&state, focused);
+        assert!(rect.y >= 120.8 - 0.01, "row {focused} hidden above");
+        assert!(rect.y + rect.h <= state.scroll_bottom() + 0.01);
+    }
+    assert_eq!(state.focus, Target::Suggestion(0));
+    assert_eq!(state.scroll, 0.);
+    for _ in 0..6 {
+        state.direction(Direction::Down, &controls(&state));
+        let Target::Suggestion(index) = state.focus else {
+            panic!("left the grid");
+        };
+        assert!(card(&state, index).y + card(&state, index).h <= state.scroll_bottom() + 0.01);
+    }
     state.focus = Target::MoreSuggestions;
     assert!(state.activate().is_empty());
     // Back returns to the Discover button.
