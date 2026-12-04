@@ -55,6 +55,7 @@ New finds rated 1 or 2, waiting for Stephen to keep (moves into a table below) o
 
 | # | Priority | Type | Risk | Name | Description | Example | Added | Status |
 |---|---|---|---|---|---|---|---|---|
+| B177 | 2 | Stability | Medium | Child processes don't keep Lume's LS2 connection | Before Lume's helpers start a shell or luna-send child (luma-early's home.sh run, subscribe_as_app), close inherited file descriptors above 2 so a long-lived child can't hold Lume's luna-service2 socket open after Lume exits; native LS2 sockets may lack close-on-exec. Check first whether Lume's children actually inherit them (ls /proc/<pid>/fd on the TV). | [link](https://github.com/pbalazaar/home-plus/commit/45c371e) | 2026-12-04 | New |
 
 ## 1. Features
 
