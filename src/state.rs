@@ -72,6 +72,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
             if preferences.spotlight {
                 rows.push(SPOTLIGHT_FIRST_ROW);
                 rows.push(SPOTLIGHT_ROWS_ROW);
+                rows.push(WATCHLIST_ROWS_ROW);
                 rows.push(SPOTLIGHT_LAYOUT_ROW);
                 rows.push(SPOTLIGHT_NUVIO_ROW);
             }
@@ -161,6 +162,8 @@ pub const SPOTLIGHT_ROWS_ROW: usize = 35;
 pub const SPOTLIGHT_LAYOUT_ROW: usize = 36;
 /// App drawer row: where Spotlight titles not in Plex or on a service open (Plex or Nuvio).
 pub const SPOTLIGHT_NUVIO_ROW: usize = 43;
+/// App drawer row: the Watchlist tab's row chooser.
+pub const WATCHLIST_ROWS_ROW: usize = 44;
 /// Home: background music, and (when on) when it plays, its level and how it shows.
 pub const MUSIC_ROW: usize = 37;
 pub const MUSIC_WHEN_ROW: usize = 38;
@@ -539,6 +542,8 @@ pub enum Effect {
     Save,
     /// Load Spotlight's Plex rows (answered by `State::spotlight_loaded`).
     LoadSpotlight,
+    /// Load the Watchlist tab's rows.
+    LoadWatchlist,
     /// Read the app inventory again, keeping decoded icons of unchanged apps.
     Refresh,
     /// Refresh apps: read the inventory and every app icon again.
@@ -676,6 +681,10 @@ pub struct State {
     /// The drawer shows Spotlight instead of the apps (only with the option on).
     pub spotlight_open: bool,
     pub spotlight: Spotlight,
+    /// The drawer's third tab shows the user's Plex watchlist: while it is chosen, its rows are
+    /// in `spotlight` and Spotlight's own wait in `parked` (and the other way round).
+    pub watchlist_active: bool,
+    parked: Spotlight,
     pub deleting_wallpaper: Option<String>,
     pub wallpaper_upload: Option<Result<crate::wallpapers::Session, String>>,
     pub tile_editor: Option<Result<crate::companion::Session, String>>,
@@ -768,6 +777,8 @@ impl State {
             plex_ready: false,
             spotlight_open: false,
             spotlight: Spotlight::default(),
+            watchlist_active: false,
+            parked: Spotlight::default(),
             deleting_wallpaper: None,
             wallpaper_upload: None,
             tile_editor: None,
@@ -1348,6 +1359,7 @@ impl State {
         self.drawer_return = from;
         if self.preferences.spotlight && self.preferences.spotlight_first {
             // The rows load from the main loop (take_spotlight_load).
+            self.use_feed(false);
             self.spotlight_open = true;
             let column = self.spotlight.columns.first().copied().unwrap_or(0);
             self.focus = self.spotlight_card(0, column);
@@ -1405,6 +1417,7 @@ impl State {
             .spotlight
             .rows
             .iter_mut()
+            .chain(self.parked.rows.iter_mut())
             .flat_map(|row| row.items.iter_mut())
             .filter(|item| item.key == key)
         {
@@ -1418,7 +1431,9 @@ impl State {
         self.dirty = true;
     }
 
-    pub fn take_spotlight_load(&mut self) -> bool {
+    /// The rows showing are missing or stale and none are on the way: load them (once).
+    /// `Some(true)` for the Watchlist tab's rows, `Some(false)` for Spotlight's.
+    pub fn take_spotlight_load(&mut self) -> Option<bool> {
         let stale = self
             .spotlight
             .loaded
@@ -1431,9 +1446,22 @@ impl State {
         {
             self.spotlight.loading = true;
             self.spotlight.error = None;
-            return true;
+            return Some(self.watchlist_active);
         }
-        false
+        None
+    }
+
+    /// Makes `spotlight` hold the Watchlist tab's rows (`true`) or Spotlight's (`false`).
+    fn use_feed(&mut self, watchlist: bool) {
+        if self.watchlist_active != watchlist {
+            std::mem::swap(&mut self.spotlight, &mut self.parked);
+            self.watchlist_active = watchlist;
+        }
+    }
+
+    /// The drawer tab of the rows showing: Spotlight (1) or Watchlist (3).
+    pub fn feed_tab(&self) -> Target {
+        Target::DrawerTab(if self.watchlist_active { 3 } else { 1 })
     }
 
     /// Leaves the app drawer for Home, on the favourite it was opened from where possible.
@@ -1977,7 +2005,27 @@ impl State {
     /// Shows the drawer's apps or Spotlight; Spotlight loads its rows when they are missing
     /// or older than a few minutes.
     pub fn select_drawer_tab(&mut self, spotlight: bool) -> Vec<Effect> {
-        let spotlight = spotlight && self.preferences.spotlight;
+        self.show_feed(spotlight, false)
+    }
+
+    /// Shows the Watchlist tab; its rows load when missing or stale.
+    pub fn select_watchlist_tab(&mut self) -> Vec<Effect> {
+        self.show_feed(true, true)
+    }
+
+    /// The rows showing load again if stale (a token just saved, say).
+    pub fn reselect_feed(&mut self) -> Vec<Effect> {
+        self.show_feed(self.spotlight_open, self.watchlist_active)
+    }
+
+    /// Apps (`open` false), or Spotlight's or the Watchlist tab's rows.
+    fn show_feed(&mut self, open: bool, watchlist: bool) -> Vec<Effect> {
+        let spotlight = open && self.preferences.spotlight;
+        if spotlight && self.watchlist_active != watchlist {
+            self.use_feed(watchlist);
+            self.scroll = 0.;
+            self.dirty = true;
+        }
         if self.spotlight_open != spotlight {
             self.spotlight_open = spotlight;
             self.scroll = 0.;
@@ -1990,7 +2038,11 @@ impl State {
         if spotlight && self.plex_ready && stale && !self.spotlight.loading {
             self.spotlight.loading = true;
             self.spotlight.error = None;
-            return vec![Effect::LoadSpotlight];
+            return vec![if self.watchlist_active {
+                Effect::LoadWatchlist
+            } else {
+                Effect::LoadSpotlight
+            }];
         }
         vec![]
     }
@@ -2119,6 +2171,50 @@ impl State {
     }
 
     pub fn spotlight_loaded(&mut self, result: Result<Vec<crate::plex::Row>, String>) {
+        self.feed_loaded(false, result);
+    }
+
+    /// The Watchlist tab's rows arrived (or why not).
+    pub fn watchlist_loaded(&mut self, result: Result<Vec<crate::plex::Row>, String>) {
+        // "Ready on your services" keeps only titles one of the TV's apps opens directly.
+        let result = result.map(|mut rows| {
+            for row in &mut rows {
+                if row.id == crate::plex::WL_SERVICES {
+                    let whole = row.clone();
+                    row.items
+                        .retain(|item| self.card_offer(&whole, item).is_some());
+                }
+            }
+            rows.retain(|row| !row.items.is_empty());
+            rows
+        });
+        self.feed_loaded(true, result);
+    }
+
+    /// Every row one tab could show (id, title), for the row chooser.
+    pub fn feed_available(&mut self, watchlist: bool, available: Vec<(String, String)>) {
+        if self.watchlist_active == watchlist {
+            self.spotlight.available = available;
+        } else {
+            self.parked.available = available;
+        }
+        self.dirty = true;
+    }
+
+    /// Rows for one tab: placed in its own set, showing or parked.
+    fn feed_loaded(&mut self, watchlist: bool, result: Result<Vec<crate::plex::Row>, String>) {
+        let showing = self.watchlist_active == watchlist;
+        if !showing {
+            std::mem::swap(&mut self.spotlight, &mut self.parked);
+        }
+        self.rows_loaded(result, showing);
+        if !showing {
+            std::mem::swap(&mut self.spotlight, &mut self.parked);
+        }
+    }
+
+    /// Rows arrived for the set in `spotlight`; `showing` when they are the ones on screen.
+    fn rows_loaded(&mut self, result: Result<Vec<crate::plex::Row>, String>, showing: bool) {
         self.spotlight.loading = false;
         self.spotlight.loaded = Some(Instant::now());
         match result {
@@ -2163,7 +2259,7 @@ impl State {
                 self.spotlight.rows = rows;
                 self.spotlight.error = None;
                 // Focus left on a card that no longer exists moves to the nearest one.
-                if let Target::SpotlightCard(row, column) = self.focus {
+                if showing && let Target::SpotlightCard(row, column) = self.focus {
                     self.focus = self.spotlight_card(row.min(self.spotlight.rows.len()), column);
                 }
             }
@@ -2522,6 +2618,7 @@ impl State {
 
     /// Opens Spotlight's row chooser in Settings.
     fn open_spotlight_rows(&mut self) {
+        self.use_feed(false);
         self.subpage = Some(Subpage::SpotlightRows);
         self.spotlight.moving = None;
         self.focus = Target::SpotlightRowItem(0);
@@ -2578,12 +2675,21 @@ impl State {
                 .map(|(id, _)| id)
                 .collect();
             order.swap(moving, to);
+            // The other tab's rows keep their saved places.
+            let others: Vec<String> = self
+                .preferences
+                .spotlight_order
+                .iter()
+                .filter(|id| !order.contains(id))
+                .cloned()
+                .collect();
+            order.extend(others);
             self.preferences.spotlight_order = order;
             self.spotlight.moving = Some(to);
             // The rows already loaded take the new order at once.
             let rows = std::mem::take(&mut self.spotlight.rows);
             let loaded = self.spotlight.loaded;
-            self.spotlight_loaded(Ok(rows));
+            self.rows_loaded(Ok(rows), true);
             self.spotlight.loaded = loaded;
             self.focus(Target::SpotlightRowItem(to), controls);
             return Some(vec![Effect::Save]);
@@ -2614,7 +2720,7 @@ impl State {
     fn spotlight_card(&self, row: usize, column: usize) -> Target {
         let rows = &self.spotlight.rows;
         if rows.is_empty() {
-            return Target::DrawerTab(1);
+            return self.feed_tab();
         }
         let row = row.min(rows.len() - 1);
         Target::SpotlightCard(row, column.min(rows[row].items.len().saturating_sub(1)))
@@ -2627,28 +2733,35 @@ impl State {
         controls: &[Control],
     ) -> Option<Vec<Effect>> {
         match self.focus.clone() {
-            Target::DrawerTab(_) => {
-                match direction {
-                    Direction::Left if self.focus == Target::DrawerTab(2) => {
-                        self.focus(Target::DrawerTab(1), controls);
+            Target::DrawerTab(tab) => {
+                // Apps | Spotlight | Watchlist, then the row chooser's button while rows show.
+                match (direction, tab) {
+                    (Direction::Left, 2) => {
+                        let tab = self.feed_tab();
+                        self.focus(tab, controls);
                     }
-                    Direction::Left => {
-                        self.focus(Target::DrawerTab(0), controls);
-                        return Some(self.select_drawer_tab(false));
-                    }
-                    // From Spotlight's tab, Right goes on to the row chooser's button.
-                    Direction::Right
-                        if self.spotlight_open
-                            && matches!(self.focus, Target::DrawerTab(1 | 2)) =>
-                    {
-                        self.focus(Target::DrawerTab(2), controls);
-                    }
-                    Direction::Right => {
+                    (Direction::Left, 3) => {
                         self.focus(Target::DrawerTab(1), controls);
                         return Some(self.select_drawer_tab(true));
                     }
-                    Direction::Up => return Some(self.close_drawer()),
-                    Direction::Down => {
+                    (Direction::Left, _) => {
+                        self.focus(Target::DrawerTab(0), controls);
+                        return Some(self.select_drawer_tab(false));
+                    }
+                    (Direction::Right, 0) => {
+                        self.focus(Target::DrawerTab(1), controls);
+                        return Some(self.select_drawer_tab(true));
+                    }
+                    (Direction::Right, 1) => {
+                        self.focus(Target::DrawerTab(3), controls);
+                        return Some(self.select_watchlist_tab());
+                    }
+                    (Direction::Right, 3) if self.spotlight_open => {
+                        self.focus(Target::DrawerTab(2), controls);
+                    }
+                    (Direction::Right, _) => {}
+                    (Direction::Up, _) => return Some(self.close_drawer()),
+                    (Direction::Down, _) => {
                         let next = if self.spotlight_open {
                             let column = self.spotlight.columns.first().copied().unwrap_or(0);
                             self.spotlight_card(0, column)
@@ -2668,7 +2781,7 @@ impl State {
                 let next = match direction {
                     Direction::Left => self.spotlight_card(row, column.saturating_sub(1)),
                     Direction::Right => self.spotlight_card(row, column + 1),
-                    Direction::Up if row == 0 => Target::DrawerTab(1),
+                    Direction::Up if row == 0 => self.feed_tab(),
                     Direction::Up => {
                         let column = self.spotlight.columns.get(row - 1).copied().unwrap_or(0);
                         self.spotlight_card(row - 1, column)
@@ -3283,7 +3396,11 @@ impl State {
             Some(Subpage::QuickPanel) => Target::Setting(QUICK_PANEL_ROW),
             Some(Subpage::SpotlightRows) => {
                 self.spotlight.moving = None;
-                Target::Setting(SPOTLIGHT_ROWS_ROW)
+                Target::Setting(if self.watchlist_active {
+                    WATCHLIST_ROWS_ROW
+                } else {
+                    SPOTLIGHT_ROWS_ROW
+                })
             }
             Some(Subpage::MusicSource) => Target::Setting(MUSIC_SOURCE_ROW),
             Some(Subpage::WallpaperOptions) => Target::WallpaperOptions,
@@ -4690,10 +4807,14 @@ impl State {
                 self.focus = Target::Music(1);
             }
             Target::DrawerTab(2) => {
+                // The chooser for the tab showing: Spotlight's rows or the Watchlist's.
+                let watchlist = self.watchlist_active;
                 self.open(2);
                 self.section = DRAWER_SECTION;
                 self.open_spotlight_rows();
+                self.use_feed(watchlist);
             }
+            Target::DrawerTab(3) => return self.select_watchlist_tab(),
             Target::DrawerTab(tab) => return self.select_drawer_tab(tab == 1),
             Target::SpotlightRowItem(index) => return self.toggle_spotlight_row(index),
             Target::SpotlightCard(row, column) => {
@@ -5108,6 +5229,11 @@ impl State {
                     }
                     SPOTLIGHT_ROWS_ROW => {
                         self.open_spotlight_rows();
+                        return vec![];
+                    }
+                    WATCHLIST_ROWS_ROW => {
+                        self.open_spotlight_rows();
+                        self.use_feed(true);
                         return vec![];
                     }
                     SPOTLIGHT_LAYOUT_ROW => {

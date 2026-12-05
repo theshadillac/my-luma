@@ -111,6 +111,10 @@ pub enum Event {
     Spotlight(Result<Vec<crate::plex::Row>, String>),
     /// Every row Spotlight could show (id, title), for its row chooser.
     SpotlightRows(Vec<(String, String)>),
+    /// The Watchlist tab's rows (or why not).
+    Watchlist(Result<Vec<crate::plex::Row>, String>),
+    /// Every row the Watchlist tab could show (id, title), for its row chooser.
+    WatchlistRows(Vec<(String, String)>),
     /// A card's showcase details: its key, its description if fetched, its art if saved.
     SpotlightDetails(String, Option<String>, Option<PathBuf>),
     /// The user's Plex music playlists, for the music source chooser (or why not).
@@ -139,6 +143,8 @@ enum Command {
     },
     /// Load Spotlight, leaving out the rows with these ids.
     Spotlight(Vec<String>),
+    /// Load the Watchlist tab, leaving out the rows with these ids.
+    Watchlist(Vec<String>),
     /// Fetch one card's showcase details: key, art path, whether its description is needed.
     SpotlightDetails(String, Option<String>, bool),
     /// List the user's Plex music playlists.
@@ -236,6 +242,12 @@ impl Service {
     /// and `Event::Spotlight`.
     pub fn spotlight(&self, hidden: Vec<String>) {
         let _ = self.wake.send(Command::Spotlight(hidden));
+    }
+
+    /// Loads the Watchlist tab's rows, except the hidden ones; answered by
+    /// `Event::WatchlistRows` and `Event::Watchlist` (again as posters and services arrive).
+    pub fn watchlist(&self, hidden: Vec<String>) {
+        let _ = self.wake.send(Command::Watchlist(hidden));
     }
 
     /// Fetches a card's showcase details; answered by `Event::SpotlightDetails`.
@@ -795,6 +807,49 @@ fn worker(
                 let _ = sender.send(Event::SpotlightRows(plex.available.clone()));
                 sender.send(Event::Spotlight(Err(error))).is_ok()
             }
+        },
+        Command::Watchlist(hidden) => match plex.watchlist_all() {
+            Ok(mut list) => {
+                let today = crate::plex::today();
+                let build = |list: &crate::plex::Watchlist| {
+                    let (mut rows, available) = crate::plex::watchlist_rows(list, &today);
+                    rows.retain(|row| !hidden.contains(&row.id));
+                    (rows, available)
+                };
+                let (rows, available) = build(&list);
+                let _ = sender.send(Event::WatchlistRows(available));
+                if sender.send(Event::Watchlist(Ok(rows))).is_err() {
+                    return false;
+                }
+                // Every watchlist title, so posters and services are known whichever rows show.
+                let mut pool = vec![crate::plex::Row {
+                    id: "watchlist.all".into(),
+                    title: String::new(),
+                    service: None,
+                    items: list.titles.iter().map(|title| title.item.clone()).collect(),
+                }];
+                let spotlight = directory.parent().unwrap_or(directory);
+                plex.fill_posters(&mut pool, &spotlight.join("watchlist"));
+                let take_back = |list: &mut crate::plex::Watchlist, pool: &[crate::plex::Row]| {
+                    for (title, item) in list.titles.iter_mut().zip(&pool[0].items) {
+                        title.item = item.clone();
+                    }
+                };
+                take_back(&mut list, &pool);
+                if sender.send(Event::Watchlist(Ok(build(&list).0))).is_err() {
+                    return false;
+                }
+                plex.fill_offers(
+                    &mut pool,
+                    &spotlight.join("spotlight-offers-4.json"),
+                    &spotlight.join("spotlight-logos"),
+                );
+                take_back(&mut list, &pool);
+                let (rows, available) = build(&list);
+                let _ = sender.send(Event::WatchlistRows(available));
+                sender.send(Event::Watchlist(Ok(rows))).is_ok()
+            }
+            Err(error) => sender.send(Event::Watchlist(Err(error))).is_ok(),
         },
         Command::SpotlightDetails(key, art_path, need_summary) => {
             let art_dir = directory

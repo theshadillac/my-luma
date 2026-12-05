@@ -6798,5 +6798,39 @@
     "sv": "Titta i Nuvio",
     "cs": "Sledovat v Nuvio",
     "ca": "Mira-ho a Nuvio"
+  },
+  "watchlist": {
+    "en": "Watchlist",
+    "de": "Merkliste",
+    "es": "Mi lista",
+    "zh": "待看清单",
+    "zh-tw": "待看清單",
+    "pt": "Lista",
+    "it": "Watchlist",
+    "ru": "Список",
+    "pl": "Do obejrzenia",
+    "fr": "À regarder",
+    "vi": "Danh sách xem",
+    "nl": "Watchlist",
+    "sv": "Bevakningslista",
+    "cs": "Seznam",
+    "ca": "Llista"
+  },
+  "watchlistRows": {
+    "en": "Watchlist rows",
+    "de": "Merkliste-Reihen",
+    "es": "Filas de Mi lista",
+    "zh": "待看清单行",
+    "zh-tw": "待看清單列",
+    "pt": "Linhas da lista",
+    "it": "Righe della watchlist",
+    "ru": "Ряды списка",
+    "pl": "Rzędy listy",
+    "fr": "Rangées À regarder",
+    "vi": "Hàng danh sách xem",
+    "nl": "Watchlist-rijen",
+    "sv": "Rader i bevakningslistan",
+    "cs": "Řady seznamu",
+    "ca": "Files de la llista"
   }
 }

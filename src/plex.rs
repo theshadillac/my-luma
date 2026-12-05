@@ -45,6 +45,9 @@ pub struct Item {
     pub(crate) guid: String,
     /// The title's key on the user's own server, when a Discover title is also there.
     pub library_key: Option<String>,
+    /// Its services (and own copy) have been looked up, so empty `offers` means none.
+    #[serde(skip)]
+    pub(crate) checked: bool,
 }
 
 /// One of Stephen's services a title streams on (subscription or free).
@@ -138,6 +141,143 @@ pub const DEFAULT_HIDDEN: [&str; 8] = [
 pub const CONTINUE_ID: &str = "lume.continue";
 pub const TOP_RATED: &str = "lume.top-rated";
 pub const MOST_PLAYED: &str = "lume.most-played";
+/// The Watchlist tab's rows (in this order unless the user moves them).
+pub const WL_NEW: &str = "watchlist.new";
+pub const WL_TOP_MOVIES: &str = "watchlist.top-movies";
+pub const WL_TOP_TV: &str = "watchlist.top-tv";
+pub const WL_SERVICES: &str = "watchlist.services";
+pub const WL_NUVIO: &str = "watchlist.nuvio";
+pub const WL_SOON: &str = "watchlist.soon";
+/// Genre rows are `watchlist.genre.<id>`.
+pub const WL_GENRE: &str = "watchlist.genre.";
+/// Watchlist titles read per request, and at most in all.
+const WATCHLIST_PAGE: usize = 100;
+const WATCHLIST_MAX: usize = 600;
+/// Genre rows: the biggest few, each with at least this many titles.
+const GENRE_ROWS: usize = 6;
+const GENRE_MIN: u64 = 3;
+
+/// One watchlist title, with what the Watchlist tab sorts and groups by.
+#[derive(Clone, Debug, Default)]
+pub struct Watched {
+    pub item: Item,
+    pub show: bool,
+    /// IMDb's audience rating (0 when unknown).
+    pub rating: f64,
+    /// Release date, "YYYY-MM-DD"; empty when unknown.
+    pub released: String,
+}
+
+/// The user's watchlist, newest additions first, and its biggest genres.
+#[derive(Clone, Debug, Default)]
+pub struct Watchlist {
+    pub titles: Vec<Watched>,
+    /// (id, name, keys of its titles in watchlist order), biggest first.
+    pub genres: Vec<(String, String, Vec<String>)>,
+}
+
+/// The Watchlist tab's rows from the user's watchlist, and every row it can show (id, title)
+/// for the row chooser. Empty rows are left out; `today` is "YYYY-MM-DD".
+pub fn watchlist_rows(list: &Watchlist, today: &str) -> (Vec<Row>, Vec<(String, String)>) {
+    let pick = |filter: &dyn Fn(&Watched) -> bool| -> Vec<Item> {
+        list.titles
+            .iter()
+            .filter(|title| filter(title))
+            .map(|title| title.item.clone())
+            .take(ROW_LIMIT)
+            .collect()
+    };
+    let rated = |show: bool| -> Vec<Item> {
+        let mut found: Vec<&Watched> = list
+            .titles
+            .iter()
+            .filter(|title| title.show == show && title.rating > 0.)
+            .collect();
+        found.sort_by(|a, b| b.rating.total_cmp(&a.rating));
+        found
+            .into_iter()
+            .take(ROW_LIMIT)
+            .map(|title| title.item.clone())
+            .collect()
+    };
+    let mut soon: Vec<&Watched> = list
+        .titles
+        .iter()
+        .filter(|title| title.released.as_str() > today)
+        .collect();
+    soon.sort_by(|a, b| a.released.cmp(&b.released));
+    let mut rows = vec![
+        row(WL_NEW, "Newly added", None, pick(&|_| true)),
+        row(WL_TOP_MOVIES, "Highest rated movies", None, rated(false)),
+        row(WL_TOP_TV, "Highest rated TV", None, rated(true)),
+        row(
+            WL_SERVICES,
+            "Ready on your services",
+            None,
+            pick(&|title| title.item.library_key.is_none() && !title.item.offers.is_empty()),
+        ),
+        row(
+            WL_NUVIO,
+            "Only in Nuvio",
+            None,
+            pick(&|title| {
+                title.item.library_key.is_none()
+                    && title.item.checked
+                    && title.item.offers.is_empty()
+            }),
+        ),
+        row(
+            WL_SOON,
+            "Coming soon",
+            None,
+            soon.into_iter()
+                .take(ROW_LIMIT)
+                .map(|title| title.item.clone())
+                .collect(),
+        ),
+    ];
+    for (id, name, keys) in &list.genres {
+        let items = keys
+            .iter()
+            .filter_map(|key| list.titles.iter().find(|title| title.item.key == *key))
+            .map(|title| title.item.clone())
+            .take(ROW_LIMIT)
+            .collect();
+        rows.push(row(&format!("{WL_GENRE}{id}"), name, None, items));
+    }
+    let available = rows
+        .iter()
+        .map(|row| (row.id.clone(), row.title.clone()))
+        .collect();
+    rows.retain(|row| !row.items.is_empty());
+    (rows, available)
+}
+
+/// Today's date as "YYYY-MM-DD" (UTC), to tell released titles from coming ones.
+pub fn today() -> String {
+    let date = time::OffsetDateTime::from_unix_timestamp(unix_now() as i64)
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
+        .date();
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
+}
+
+/// A genre's id from Plex's genre list: the `genre=` value in its key, or the key itself.
+fn genre_id(entry: &Value) -> Option<String> {
+    ["fastKey", "key", "filter", "id"]
+        .iter()
+        .filter_map(|field| entry[*field].as_str())
+        .find_map(|value| {
+            let id = value.rsplit("genre=").next()?.split('&').next()?;
+            (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric()))
+                .then(|| id.to_owned())
+        })
+}
+
 /// The user's whole Plex watchlist, most recently added first.
 pub const WATCHLIST_ID: &str = "lume.watchlist";
 pub const WATCHLIST: &str = "My watchlist";
@@ -603,6 +743,7 @@ impl Client {
             let Some(entry) = known.get(&item.key) else {
                 continue;
             };
+            item.checked = true;
             let library = entry["library"].as_str().map(str::to_owned);
             if library != item.library_key {
                 item.library_key = library;
@@ -819,6 +960,104 @@ impl Client {
             )
             .or_else(|_| self.get_json(&discover_base(), token, path))?;
         Ok(items(&list))
+    }
+
+    /// The user's whole watchlist (Plex lists it newest additions first) and its biggest
+    /// genres, for the Watchlist tab.
+    pub fn watchlist_all(&mut self) -> Result<Watchlist, String> {
+        let token = self
+            .token()
+            .ok_or("Add your Plex token on the phone page first")?;
+        // Known before the services lookup, which finds the user's own copies on it.
+        let _ = self.server();
+        let path = "/library/sections/watchlist/all";
+        let mut titles = Vec::new();
+        let mut start = 0;
+        loop {
+            let page =
+                self.get_json_sized(&discover_base(), &token, path, start, WATCHLIST_PAGE)?;
+            let entries = page["MediaContainer"]["Metadata"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            start += entries.len() as u64;
+            titles.extend(entries.iter().filter_map(|value| {
+                Some(Watched {
+                    item: item(value)?,
+                    show: value["type"].as_str() == Some("show"),
+                    rating: value["audienceRating"].as_f64().unwrap_or(0.),
+                    released: value["originallyAvailableAt"]
+                        .as_str()
+                        .filter(|date| date.len() == 10)
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+            }));
+            let total = page["MediaContainer"]["totalSize"].as_u64();
+            if entries.len() < WATCHLIST_PAGE
+                || total.is_some_and(|total| start >= total)
+                || titles.len() >= WATCHLIST_MAX
+            {
+                break;
+            }
+        }
+        let genres = self.watchlist_genres(&token);
+        Ok(Watchlist { titles, genres })
+    }
+
+    /// The watchlist's biggest genres: Plex filters the watchlist by genre itself.
+    fn watchlist_genres(&self, token: &str) -> Vec<(String, String, Vec<String>)> {
+        let listed = match self.get_json_sized(
+            &discover_base(),
+            token,
+            "/library/sections/watchlist/genre",
+            0,
+            100,
+        ) {
+            Ok(listed) => listed,
+            Err(error) => {
+                eprintln!("Luma watchlist: genres: {error}");
+                return Vec::new();
+            }
+        };
+        let mut genres: Vec<(u64, String, String, Vec<String>)> =
+            listed["MediaContainer"]["Directory"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    let id = genre_id(entry)?;
+                    let name = entry["title"]
+                        .as_str()
+                        .filter(|name| !name.is_empty())?
+                        .to_owned();
+                    let found = self
+                        .get_json_sized(
+                            &discover_base(),
+                            token,
+                            &format!("/library/sections/watchlist/all?genre={id}"),
+                            0,
+                            ROW_LIMIT,
+                        )
+                        .ok()?;
+                    let keys: Vec<String> = found["MediaContainer"]["Metadata"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|title| title["ratingKey"].as_str().map(str::to_owned))
+                        .collect();
+                    let count = found["MediaContainer"]["totalSize"]
+                        .as_u64()
+                        .unwrap_or(keys.len() as u64);
+                    (count >= GENRE_MIN).then_some((count, id, name, keys))
+                })
+                .collect();
+        genres.sort_by_key(|genre| std::cmp::Reverse(genre.0));
+        genres
+            .into_iter()
+            .take(GENRE_ROWS)
+            .map(|(_, id, name, keys)| (id, name, keys))
+            .collect()
     }
 
     /// From the user's own movie and TV libraries: top rated not yet watched, most played.
@@ -1485,6 +1724,7 @@ fn item(value: &Value) -> Option<Item> {
         art: None,
         guid,
         library_key: None,
+        checked: false,
     })
 }
 
@@ -1531,6 +1771,114 @@ fn gdm_port(reply: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_watchlist_tab_sorts_groups_and_leaves_out_empty_rows() {
+        let title = |key: &str, show: bool, rating: f64, released: &str| Watched {
+            item: Item {
+                key: key.into(),
+                title: key.into(),
+                ..Default::default()
+            },
+            show,
+            rating,
+            released: released.into(),
+        };
+        let mut owned = title("owned", false, 7.0, "2001-01-01");
+        owned.item.library_key = Some("42".into());
+        let mut streaming = title("streaming", true, 8.5, "2010-05-05");
+        streaming.item.offers = vec![Offer {
+            platform: "netflix".into(),
+            brand: Some("netflix"),
+            app_title: "Netflix",
+            logo: None,
+            title_params: None,
+        }];
+        streaming.item.checked = true;
+        let mut elsewhere = title("elsewhere", false, 9.1, "1999-09-09");
+        elsewhere.item.checked = true;
+        let unchecked = title("unchecked", true, 0., "");
+        let coming = title("coming", false, 0., "2027-03-01");
+        let sooner = title("sooner", false, 0., "2026-12-25");
+        let list = Watchlist {
+            titles: vec![owned, streaming, elsewhere, unchecked, coming, sooner],
+            genres: vec![
+                (
+                    "g1".into(),
+                    "Drama".into(),
+                    vec!["elsewhere".into(), "gone".into(), "owned".into()],
+                ),
+                ("g2".into(), "Empty".into(), vec!["gone".into()]),
+            ],
+        };
+        let (rows, available) = watchlist_rows(&list, "2026-12-05");
+        let keys = |id: &str| -> Vec<String> {
+            rows.iter()
+                .find(|row| row.id == id)
+                .map(|row| row.items.iter().map(|item| item.key.clone()).collect())
+                .unwrap_or_default()
+        };
+        // Newest additions first: Plex's own order.
+        assert_eq!(
+            keys(WL_NEW),
+            [
+                "owned",
+                "streaming",
+                "elsewhere",
+                "unchecked",
+                "coming",
+                "sooner"
+            ]
+        );
+        // Rated movies, best first; unrated left out.
+        assert_eq!(keys(WL_TOP_MOVIES), ["elsewhere", "owned"]);
+        assert_eq!(keys(WL_TOP_TV), ["streaming"]);
+        // On a service and not owned; only titles looked up count as "nowhere else".
+        assert_eq!(keys(WL_SERVICES), ["streaming"]);
+        assert_eq!(keys(WL_NUVIO), ["elsewhere"]);
+        // Not out yet, soonest first.
+        assert_eq!(keys(WL_SOON), ["sooner", "coming"]);
+        // Genre rows keep Plex's order and drop titles no longer on the watchlist.
+        assert_eq!(keys("watchlist.genre.g1"), ["elsewhere", "owned"]);
+        // An empty row is not shown, but can still be chosen in the row chooser.
+        assert!(rows.iter().all(|row| !row.items.is_empty()));
+        assert!(!rows.iter().any(|row| row.id == "watchlist.genre.g2"));
+        let ids: Vec<&str> = available.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                WL_NEW,
+                WL_TOP_MOVIES,
+                WL_TOP_TV,
+                WL_SERVICES,
+                WL_NUVIO,
+                WL_SOON,
+                "watchlist.genre.g1",
+                "watchlist.genre.g2"
+            ]
+        );
+    }
+
+    #[test]
+    fn genre_ids_come_from_plex_genre_keys() {
+        use serde_json::json;
+        assert_eq!(
+            genre_id(
+                &json!({"fastKey": "/library/sections/watchlist/all?genre=5d9c046c705e7a001e6c8da3", "title": "Documentary"})
+            ),
+            Some("5d9c046c705e7a001e6c8da3".into())
+        );
+        assert_eq!(
+            genre_id(&json!({"key": "5da05bf5af32ed001e0f5563"})),
+            Some("5da05bf5af32ed001e0f5563".into())
+        );
+        assert_eq!(
+            genre_id(&json!({"filter": "genre=abc123&type=1"})),
+            Some("abc123".into())
+        );
+        assert_eq!(genre_id(&json!({"key": "/library/../x"})), None);
+        assert_eq!(genre_id(&json!({"title": "Drama"})), None);
+    }
 
     #[test]
     fn only_real_pictures_are_kept_as_posters() {

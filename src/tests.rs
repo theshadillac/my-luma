@@ -6089,14 +6089,14 @@ fn the_drawer_can_open_on_spotlight() {
     state.plex_ready = true;
     state.open_drawer();
     assert!(!state.spotlight_open, "Apps first by default");
-    assert!(!state.take_spotlight_load());
+    assert_eq!(state.take_spotlight_load(), None);
     state.return_home();
     state.preferences.spotlight_first = true;
     state.open_drawer();
     assert!(state.spotlight_open);
     assert_eq!(state.focus, Target::DrawerTab(1), "no rows yet: the tab");
-    assert!(state.take_spotlight_load());
-    assert!(!state.take_spotlight_load(), "only once while loading");
+    assert_eq!(state.take_spotlight_load(), Some(false));
+    assert_eq!(state.take_spotlight_load(), None, "only once while loading");
     // Rows loaded earlier: the drawer opens on the first card of the first row.
     state.spotlight_loaded(Ok(vec![crate::plex::Row {
         id: "recent".into(),
@@ -6598,4 +6598,111 @@ fn titles_nowhere_else_can_open_in_nuvio_by_their_tmdb_id() {
         )]
     );
     assert!(state.overlay.is_none());
+}
+
+#[test]
+fn the_watchlist_tab_keeps_its_own_rows_beside_spotlight() {
+    use crate::state::{Subpage, WATCHLIST_ROWS_ROW};
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.plex_ready = true;
+    let row = |id: &str, key: &str| crate::plex::Row {
+        id: id.into(),
+        title: id.into(),
+        service: None,
+        items: vec![crate::plex::Item {
+            key: key.into(),
+            title: key.into(),
+            ..Default::default()
+        }],
+    };
+    state.open(1);
+    // Apps → Spotlight → Watchlist → the row chooser's button.
+    state.focus = Target::DrawerTab(0);
+    let c = controls(&state);
+    assert_eq!(
+        state.direction(Direction::Right, &c),
+        vec![Effect::LoadSpotlight]
+    );
+    state.spotlight_loaded(Ok(vec![row("discover", "d1")]));
+    let c = controls(&state);
+    assert_eq!(
+        state.direction(Direction::Right, &c),
+        vec![Effect::LoadWatchlist]
+    );
+    assert_eq!(state.focus, Target::DrawerTab(3));
+    assert!(state.spotlight_open && state.watchlist_active);
+    // Still loading: the Watchlist shows its own message, not Spotlight's rows.
+    assert!(state.spotlight.rows.is_empty());
+    assert!(
+        drawn_texts(&state)
+            .iter()
+            .any(|(text, _)| text == "Loading your watchlist…")
+    );
+    // A late Spotlight refresh lands in Spotlight's set, not on screen.
+    state.spotlight_loaded(Ok(vec![row("discover", "d2")]));
+    assert!(state.spotlight.rows.is_empty());
+    state.watchlist_loaded(Ok(vec![
+        row("watchlist.new", "w1"),
+        row("watchlist.top-movies", "w2"),
+    ]));
+    assert_eq!(state.spotlight.rows.len(), 2);
+    assert!(
+        drawn_texts(&state)
+            .iter()
+            .any(|(text, _)| text == "Watchlist")
+    );
+    // Down into the cards, Up back to the Watchlist tab.
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    assert_eq!(state.focus, Target::SpotlightCard(0, 0));
+    let c = controls(&state);
+    state.direction(Direction::Up, &c);
+    assert_eq!(state.focus, Target::DrawerTab(3));
+    let c = controls(&state);
+    state.direction(Direction::Right, &c);
+    assert_eq!(state.focus, Target::DrawerTab(2));
+    let c = controls(&state);
+    state.direction(Direction::Left, &c);
+    assert_eq!(state.focus, Target::DrawerTab(3));
+    // Back to Spotlight: its rows (with the late refresh) without a reload.
+    let c = controls(&state);
+    assert_eq!(state.direction(Direction::Left, &c), vec![]);
+    assert_eq!(state.focus, Target::DrawerTab(1));
+    assert!(!state.watchlist_active);
+    assert_eq!(state.spotlight.rows[0].items[0].key, "d2");
+    // And to the Watchlist again: its rows are kept too.
+    let c = controls(&state);
+    assert_eq!(state.direction(Direction::Right, &c), vec![]);
+    assert_eq!(state.spotlight.rows.len(), 2);
+    // The gear opens the Watchlist's own row chooser; moving a row keeps Spotlight's order.
+    state.preferences.spotlight_order = vec!["discover".into()];
+    state.feed_available(
+        true,
+        vec![
+            ("watchlist.new".into(), "Newly added".into()),
+            ("watchlist.top-movies".into(), "Highest rated movies".into()),
+        ],
+    );
+    state.focus = Target::DrawerTab(2);
+    state.activate();
+    assert_eq!(state.subpage, Some(Subpage::SpotlightRows));
+    assert!(state.watchlist_active);
+    assert!(
+        drawn_texts(&state)
+            .iter()
+            .any(|(text, _)| text == "Highest rated movies")
+    );
+    let c = controls(&state);
+    state.direction(Direction::Right, &c);
+    let c = controls(&state);
+    state.direction(Direction::Down, &c);
+    assert_eq!(
+        state.preferences.spotlight_order,
+        ["watchlist.top-movies", "watchlist.new", "discover"]
+    );
+    assert_eq!(state.spotlight.rows[0].id, "watchlist.top-movies");
+    // Leaving the chooser lands on its Settings row.
+    state.back();
+    assert_eq!(state.focus, Target::Setting(WATCHLIST_ROWS_ROW));
 }

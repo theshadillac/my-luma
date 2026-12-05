@@ -452,6 +452,9 @@ fn effects(
             Effect::LoadSpotlight => {
                 wallpapers.spotlight(state.preferences.spotlight_hidden.clone())
             }
+            Effect::LoadWatchlist => {
+                wallpapers.watchlist(state.preferences.spotlight_hidden.clone())
+            }
             Effect::AddSuggestion { id, collection } => wallpapers.add_suggestion(id, collection),
             Effect::Recent {
                 generation,
@@ -1269,7 +1272,11 @@ fn run() -> Result<(), String> {
                 wallpapers::Event::Suggestions(page, result) => state.suggestions(page, result),
                 wallpapers::Event::Spotlight(result) => state.spotlight_loaded(result),
                 wallpapers::Event::SpotlightRows(available) => {
-                    state.spotlight.available = available
+                    state.feed_available(false, available)
+                }
+                wallpapers::Event::Watchlist(result) => state.watchlist_loaded(result),
+                wallpapers::Event::WatchlistRows(available) => {
+                    state.feed_available(true, available)
                 }
                 wallpapers::Event::SpotlightDetails(key, summary, art) => {
                     state.spotlight_details(&key, summary, art)
@@ -1350,8 +1357,10 @@ fn run() -> Result<(), String> {
             state.dirty = true;
         }
         let unix = state::unix_now();
-        if state.take_spotlight_load() {
-            wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone());
+        match state.take_spotlight_load() {
+            Some(true) => wallpaper_service.watchlist(state.preferences.spotlight_hidden.clone()),
+            Some(false) => wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone()),
+            None => {}
         }
         if state.take_music_playlists() {
             wallpaper_service.music_playlists();
@@ -1373,14 +1382,18 @@ fn run() -> Result<(), String> {
             state.plex_ready = plex_ready;
             state.dirty = true;
             // A token just saved from the phone: an open Spotlight loads at once.
-            if plex_ready
-                && state.spotlight_open
-                && state
-                    .select_drawer_tab(true)
-                    .iter()
-                    .any(|effect| matches!(effect, Effect::LoadSpotlight))
-            {
-                wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone());
+            if plex_ready && state.spotlight_open {
+                for effect in state.reselect_feed() {
+                    match effect {
+                        Effect::LoadSpotlight => {
+                            wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone())
+                        }
+                        Effect::LoadWatchlist => {
+                            wallpaper_service.watchlist(state.preferences.spotlight_hidden.clone())
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         let ready = wallpaper_service.unsplash_ready();

@@ -3132,23 +3132,22 @@ fn library(out: &mut Scene, state: &State, assets: &Assets) {
     }
 }
 
-/// The drawer's Apps | Spotlight tabs, centred at the top (fork, with Spotlight on).
+/// The drawer's Apps | Spotlight | Watchlist tabs, centred at the top (fork, with Spotlight
+/// on). Their targets are DrawerTab 0, 1 and 3; 2 is the row chooser's button after them.
 fn drawer_tabs(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
-    let labels = [language.t("apps"), "Spotlight"];
+    let labels = [language.t("apps"), "Spotlight", language.t("watchlist")];
     let widths = labels.map(|label| assets.width(label, text(20.8, 550, -0.02)) + 48.);
     let gap = 7.2;
-    let mut x = (1920. - widths.iter().sum::<f32>() - gap) / 2.;
-    for (index, (label, width)) in labels.into_iter().zip(widths).enumerate() {
+    let mut x = (1920. - widths.iter().sum::<f32>() - gap * 2.) / 2.;
+    for ((tab, label), width) in [0, 1, 3].into_iter().zip(labels).zip(widths) {
         let rect = Rect::new(x, 52., width, 56.);
-        filter(
-            out,
-            state,
-            Target::DrawerTab(index),
-            rect,
-            label,
-            state.spotlight_open == (index == 1),
-        );
+        let chosen = match tab {
+            0 => !state.spotlight_open,
+            1 => state.spotlight_open && !state.watchlist_active,
+            _ => state.spotlight_open && state.watchlist_active,
+        };
+        filter(out, state, Target::DrawerTab(tab), rect, label, chosen);
         x += width + gap;
     }
     // Beside the tabs while Spotlight shows: the row chooser.
@@ -3318,9 +3317,31 @@ fn spotlight(out: &mut Scene, state: &State, assets: &Assets) {
                 "Open the phone page (Settings, Background, Upload from your phone), then Spotlight: Plex.",
             );
         } else if spot.loading || spot.loaded.is_none() {
-            message(out, "Loading your Plex rows…", "");
+            message(
+                out,
+                if state.watchlist_active {
+                    "Loading your watchlist…"
+                } else {
+                    "Loading your Plex rows…"
+                },
+                "",
+            );
         } else if let Some(error) = &spot.error {
-            message(out, "Plex rows couldn't load", error);
+            message(
+                out,
+                if state.watchlist_active {
+                    "Your watchlist couldn't load"
+                } else {
+                    "Plex rows couldn't load"
+                },
+                error,
+            );
+        } else if state.watchlist_active {
+            message(
+                out,
+                "Your watchlist is empty",
+                "Add titles to your watchlist in Plex and they show up here.",
+            );
         } else {
             message(
                 out,
@@ -4201,7 +4222,11 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::Inputs) => language.t("inputs"),
                 Some(Subpage::Clock) => language.t("clock"),
                 Some(Subpage::QuickPanel) => language.t("quickSettings"),
-                Some(Subpage::SpotlightRows) => language.t("spotlightRows"),
+                Some(Subpage::SpotlightRows) => language.t(if state.watchlist_active {
+                    "watchlistRows"
+                } else {
+                    "spotlightRows"
+                }),
                 Some(Subpage::MusicSource) => language.t("musicSource"),
                 Some(Subpage::WallpaperOptions) => language.t("options"),
                 Some(Subpage::Language) => language.t("language"),
@@ -4744,6 +4769,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     false,
                 ),
                 (SPOTLIGHT_ROWS_ROW, "spotlightRows", "eye", None, true),
+                (
+                    crate::state::WATCHLIST_ROWS_ROW,
+                    "watchlistRows",
+                    "eye",
+                    None,
+                    true,
+                ),
                 (
                     crate::state::SPOTLIGHT_NUVIO_ROW,
                     "spotlightOthers",
