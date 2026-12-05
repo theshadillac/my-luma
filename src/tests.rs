@@ -6776,3 +6776,53 @@ fn a_request_seerr_failed_can_be_retried_from_the_panel() {
         SeerrPhase::Failed("Seerr no longer has this request".into())
     );
 }
+
+#[test]
+fn watchlist_genres_switch_on_and_off_in_the_row_chooser() {
+    use crate::state::{Subpage, WATCHLIST_ROWS_ROW};
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.open(2);
+    state.section = crate::state::DRAWER_SECTION;
+    state.focus = Target::Setting(WATCHLIST_ROWS_ROW);
+    state.activate();
+    assert_eq!(state.subpage, Some(Subpage::SpotlightRows));
+    state.feed_available(
+        true,
+        vec![
+            ("watchlist.genre.western".into(), "Western".into()),
+            ("watchlist.genre.drama".into(), "Drama".into()),
+        ],
+    );
+    state.watchlist_genres_off(vec!["watchlist.genre.drama".into()]);
+    // Lume's pick shows On, the genre it left out shows Off.
+    assert!(state.row_shown("watchlist.genre.western"));
+    assert!(!state.row_shown("watchlist.genre.drama"));
+    let values: Vec<String> = drawn_texts(&state)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert!(values.iter().filter(|text| *text == "On").count() >= 1);
+    assert!(values.iter().any(|text| text == "Off"));
+    // OK on Drama turns it on; OK again turns it off.
+    state.focus = Target::SpotlightRowItem(1);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.watchlist_genres,
+        ["watchlist.genre.drama"]
+    );
+    assert!(state.row_shown("watchlist.genre.drama"));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.watchlist_genres.is_empty());
+    assert!(!state.row_shown("watchlist.genre.drama"));
+    // OK on Western turns Lume's pick off.
+    state.focus = Target::SpotlightRowItem(0);
+    state.activate();
+    assert!(!state.row_shown("watchlist.genre.western"));
+    assert!(
+        state
+            .preferences
+            .spotlight_hidden
+            .contains(&"watchlist.genre.western".to_string())
+    );
+}

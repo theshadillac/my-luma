@@ -113,8 +113,9 @@ pub enum Event {
     SpotlightRows(Vec<(String, String)>),
     /// The Watchlist tab's rows (or why not).
     Watchlist(Result<Vec<crate::plex::Row>, String>),
-    /// Every row the Watchlist tab could show (id, title), for its row chooser.
-    WatchlistRows(Vec<(String, String)>),
+    /// Every row the Watchlist tab could show (id, title), for its row chooser, and the genre
+    /// rows that are off unless the user turns them on.
+    WatchlistRows(Vec<(String, String)>, Vec<String>),
     /// A card's showcase details: its key, its description if fetched, its art if saved.
     SpotlightDetails(String, Option<String>, Option<PathBuf>),
     /// The user's Plex music playlists, for the music source chooser (or why not).
@@ -143,8 +144,8 @@ enum Command {
     },
     /// Load Spotlight, leaving out the rows with these ids.
     Spotlight(Vec<String>),
-    /// Load the Watchlist tab, leaving out the rows with these ids.
-    Watchlist(Vec<String>),
+    /// Load the Watchlist tab: the rows the user turned off, and genre rows they turned on.
+    Watchlist(Vec<String>, Vec<String>),
     /// Fetch one card's showcase details: key, art path, whether its description is needed.
     SpotlightDetails(String, Option<String>, bool),
     /// List the user's Plex music playlists.
@@ -248,8 +249,8 @@ impl Service {
 
     /// Loads the Watchlist tab's rows, except the hidden ones; answered by
     /// `Event::WatchlistRows` and `Event::Watchlist` (again as posters and services arrive).
-    pub fn watchlist(&self, hidden: Vec<String>) {
-        let _ = self.wake.send(Command::Watchlist(hidden));
+    pub fn watchlist(&self, hidden: Vec<String>, on: Vec<String>) {
+        let _ = self.wake.send(Command::Watchlist(hidden, on));
     }
 
     /// Fetches a card's showcase details; answered by `Event::SpotlightDetails`.
@@ -815,16 +816,16 @@ fn worker(
                 sender.send(Event::Spotlight(Err(error))).is_ok()
             }
         },
-        Command::Watchlist(hidden) => match plex.watchlist_all() {
+        Command::Watchlist(hidden, on) => match plex.watchlist_all() {
             Ok(mut list) => {
                 let today = crate::plex::today();
                 let build = |list: &crate::plex::Watchlist| {
-                    let (mut rows, available) = crate::plex::watchlist_rows(list, &today);
-                    rows.retain(|row| !hidden.contains(&row.id));
-                    (rows, available)
+                    let (rows, available, off) =
+                        crate::plex::watchlist_rows(list, &today, &hidden, &on);
+                    (rows, (available, off))
                 };
-                let (rows, available) = build(&list);
-                let _ = sender.send(Event::WatchlistRows(available));
+                let (rows, (available, off)) = build(&list);
+                let _ = sender.send(Event::WatchlistRows(available, off));
                 if sender.send(Event::Watchlist(Ok(rows))).is_err() {
                     return false;
                 }
@@ -852,8 +853,8 @@ fn worker(
                     &spotlight.join("spotlight-logos"),
                 );
                 take_back(&mut list, &pool);
-                let (rows, available) = build(&list);
-                let _ = sender.send(Event::WatchlistRows(available));
+                let (rows, (available, off)) = build(&list);
+                let _ = sender.send(Event::WatchlistRows(available, off));
                 sender.send(Event::Watchlist(Ok(rows))).is_ok()
             }
             Err(error) => sender.send(Event::Watchlist(Err(error))).is_ok(),

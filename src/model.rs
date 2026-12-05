@@ -838,6 +838,8 @@ pub struct Preferences {
     pub spotlight_order: Vec<String>,
     /// Spotlight rows the user turned off, by row id.
     pub spotlight_hidden: Vec<String>,
+    /// Watchlist genre rows the user turned on that Lume leaves off by default, by row id.
+    pub watchlist_genres: Vec<String>,
     /// Spotlight's showcase layout: the chosen title's art and description above one row.
     pub spotlight_showcase: bool,
     /// Spotlight titles not in the library or on a service open in Nuvio Native (else Plex).
@@ -942,6 +944,7 @@ impl Default for Preferences {
             spotlight_first: false,
             dim_others: false,
             spotlight_order: Vec::new(),
+            watchlist_genres: Vec::new(),
             spotlight_showcase: false,
             spotlight_nuvio: false,
             music: false,

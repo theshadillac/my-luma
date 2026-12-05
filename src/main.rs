@@ -452,9 +452,10 @@ fn effects(
             Effect::LoadSpotlight => {
                 wallpapers.spotlight(state.preferences.spotlight_hidden.clone())
             }
-            Effect::LoadWatchlist => {
-                wallpapers.watchlist(state.preferences.spotlight_hidden.clone())
-            }
+            Effect::LoadWatchlist => wallpapers.watchlist(
+                state.preferences.spotlight_hidden.clone(),
+                state.preferences.watchlist_genres.clone(),
+            ),
             Effect::AddSuggestion { id, collection } => wallpapers.add_suggestion(id, collection),
             Effect::Recent {
                 generation,
@@ -1275,8 +1276,9 @@ fn run() -> Result<(), String> {
                     state.feed_available(false, available)
                 }
                 wallpapers::Event::Watchlist(result) => state.watchlist_loaded(result),
-                wallpapers::Event::WatchlistRows(available) => {
-                    state.feed_available(true, available)
+                wallpapers::Event::WatchlistRows(available, off) => {
+                    state.feed_available(true, available);
+                    state.watchlist_genres_off(off);
                 }
                 wallpapers::Event::SpotlightDetails(key, summary, art) => {
                     state.spotlight_details(&key, summary, art)
@@ -1358,7 +1360,10 @@ fn run() -> Result<(), String> {
         }
         let unix = state::unix_now();
         match state.take_spotlight_load() {
-            Some(true) => wallpaper_service.watchlist(state.preferences.spotlight_hidden.clone()),
+            Some(true) => wallpaper_service.watchlist(
+                state.preferences.spotlight_hidden.clone(),
+                state.preferences.watchlist_genres.clone(),
+            ),
             Some(false) => wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone()),
             None => {}
         }
@@ -1391,9 +1396,10 @@ fn run() -> Result<(), String> {
                         Effect::LoadSpotlight => {
                             wallpaper_service.spotlight(state.preferences.spotlight_hidden.clone())
                         }
-                        Effect::LoadWatchlist => {
-                            wallpaper_service.watchlist(state.preferences.spotlight_hidden.clone())
-                        }
+                        Effect::LoadWatchlist => wallpaper_service.watchlist(
+                            state.preferences.spotlight_hidden.clone(),
+                            state.preferences.watchlist_genres.clone(),
+                        ),
                         _ => {}
                     }
                 }

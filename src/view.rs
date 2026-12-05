@@ -5596,7 +5596,7 @@ fn spotlight_rows_settings(out: &mut Scene, state: &State, assets: &Assets) {
         false,
     );
     for (index, (id, title)) in rows.iter().enumerate() {
-        let hidden = state.preferences.spotlight_hidden.contains(id);
+        let hidden = !state.row_shown(id);
         let moving = state.spotlight.moving == Some(index);
         row(
             out,

@@ -2205,6 +2205,24 @@ impl State {
         self.dirty = true;
     }
 
+    /// The Watchlist's genre rows that stay off unless the user turns them on.
+    pub fn watchlist_genres_off(&mut self, off: Vec<String>) {
+        if self.watchlist_active {
+            self.spotlight.default_off = off;
+        } else {
+            self.parked.default_off = off;
+        }
+        self.dirty = true;
+    }
+
+    /// Whether a row in the chooser is on: genre rows Lume leaves off count once turned on.
+    pub fn row_shown(&self, id: &str) -> bool {
+        let id = id.to_owned();
+        self.preferences.watchlist_genres.contains(&id)
+            || (!self.spotlight.default_off.contains(&id)
+                && !self.preferences.spotlight_hidden.contains(&id))
+    }
+
     /// Rows for one tab: placed in its own set, showing or parked.
     fn feed_loaded(&mut self, watchlist: bool, result: Result<Vec<crate::plex::Row>, String>) {
         let showing = self.watchlist_active == watchlist;
@@ -2643,11 +2661,24 @@ impl State {
         let Some((id, _)) = self.spotlight_arrangement().into_iter().nth(index) else {
             return vec![];
         };
-        let hidden = &mut self.preferences.spotlight_hidden;
-        if let Some(at) = hidden.iter().position(|known| *known == id) {
-            hidden.remove(at);
+        if id.starts_with(crate::plex::WL_GENRE) {
+            // A genre: on means listed as turned on; off means turned off.
+            let shown = self.row_shown(&id);
+            let preferences = &mut self.preferences;
+            preferences.watchlist_genres.retain(|known| *known != id);
+            preferences.spotlight_hidden.retain(|known| *known != id);
+            if shown {
+                preferences.spotlight_hidden.push(id);
+            } else {
+                preferences.watchlist_genres.push(id);
+            }
         } else {
-            hidden.push(id);
+            let hidden = &mut self.preferences.spotlight_hidden;
+            if let Some(at) = hidden.iter().position(|known| *known == id) {
+                hidden.remove(at);
+            } else {
+                hidden.push(id);
+            }
         }
         self.spotlight.loaded = None;
         self.dirty = true;
@@ -5938,6 +5969,8 @@ pub struct Spotlight {
     pub moving: Option<usize>,
     /// Cards whose showcase details were asked for, by key.
     pub details_asked: std::collections::HashSet<String>,
+    /// The Watchlist's genre rows that are off unless the user turns them on.
+    pub default_off: Vec<String>,
 }
 
 /// Where a Spotlight card opens.

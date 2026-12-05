@@ -153,9 +153,11 @@ pub const WL_GENRE: &str = "watchlist.genre.";
 /// Watchlist titles read per request, and at most in all.
 const WATCHLIST_PAGE: usize = 100;
 const WATCHLIST_MAX: usize = 600;
-/// Genre rows: the biggest few, each with at least this many titles.
-const GENRE_ROWS: usize = 6;
-const GENRE_MIN: u64 = 3;
+/// Genre rows Lume turns on by itself, and the fewest titles one of them holds.
+const GENRE_AUTO: usize = 8;
+const GENRE_MIN: usize = 3;
+/// How long the watchlist's genres are kept before they are read again.
+const GENRES_STALE: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// One watchlist title, with what the Watchlist tab sorts and groups by.
 #[derive(Clone, Debug, Default)]
@@ -168,17 +170,27 @@ pub struct Watched {
     pub released: String,
 }
 
+/// A watchlist genre: its id, its name and the keys of its titles.
+pub type Genre = (String, String, Vec<String>);
+
 /// The user's watchlist, newest additions first, and its biggest genres.
 #[derive(Clone, Debug, Default)]
 pub struct Watchlist {
     pub titles: Vec<Watched>,
-    /// (id, name, keys of its titles in watchlist order), biggest first.
+    /// Every genre: (id, name, keys of its titles), in Plex's order.
     pub genres: Vec<(String, String, Vec<String>)>,
 }
 
-/// The Watchlist tab's rows from the user's watchlist, and every row it can show (id, title)
-/// for the row chooser. Empty rows are left out; `today` is "YYYY-MM-DD".
-pub fn watchlist_rows(list: &Watchlist, today: &str) -> (Vec<Row>, Vec<(String, String)>) {
+/// The Watchlist tab's rows from the user's watchlist, every row it can show (id, title) for
+/// the row chooser, and the genre rows that are off unless the user turns them on. `hidden`
+/// are rows the user turned off; `on` are genre rows they turned on. Empty rows are left out;
+/// `today` is "YYYY-MM-DD".
+pub fn watchlist_rows(
+    list: &Watchlist,
+    today: &str,
+    hidden: &[String],
+    on: &[String],
+) -> (Vec<Row>, Vec<(String, String)>, Vec<String>) {
     let pick = |filter: &dyn Fn(&Watched) -> bool| -> Vec<Item> {
         list.titles
             .iter()
@@ -236,21 +248,116 @@ pub fn watchlist_rows(list: &Watchlist, today: &str) -> (Vec<Row>, Vec<(String, 
                 .collect(),
         ),
     ];
-    for (id, name, keys) in &list.genres {
-        let items = keys
-            .iter()
-            .filter_map(|key| list.titles.iter().find(|title| title.item.key == *key))
-            .map(|title| title.item.clone())
-            .take(ROW_LIMIT)
-            .collect();
-        rows.push(row(&format!("{WL_GENRE}{id}"), name, None, items));
-    }
-    let available = rows
+    let mut available: Vec<(String, String)> = rows
         .iter()
         .map(|row| (row.id.clone(), row.title.clone()))
         .collect();
-    rows.retain(|row| !row.items.is_empty());
-    (rows, available)
+    let (genre_rows, genres_listed, default_off) = genre_rows(list, hidden, on);
+    rows.extend(genre_rows);
+    available.extend(genres_listed);
+    rows.retain(|row| !row.items.is_empty() && !hidden.contains(&row.id));
+    (rows, available, default_off)
+}
+
+/// The genre rows, with each title in only one of them: the most specific genre it has (the
+/// one with the fewest watchlist titles) among the genres showing. Lume shows up to
+/// `GENRE_AUTO` genres by itself, each holding at least `GENRE_MIN` titles; the user can turn
+/// others on (`on`) or Lume's off (`hidden`). Returns the rows (largest first), every genre for
+/// the row chooser (showing ones first), and the genres off unless turned on.
+fn genre_rows(
+    list: &Watchlist,
+    hidden: &[String],
+    on: &[String],
+) -> (Vec<Row>, Vec<(String, String)>, Vec<String>) {
+    let index: std::collections::HashMap<&str, usize> = list
+        .titles
+        .iter()
+        .enumerate()
+        .map(|(at, title)| (title.item.key.as_str(), at))
+        .collect();
+    // Each genre: its row id, name and its watchlist titles (by place in the watchlist).
+    let genres: Vec<(String, &str, Vec<usize>)> = list
+        .genres
+        .iter()
+        .map(|(id, name, keys)| {
+            let mut members: Vec<usize> = keys
+                .iter()
+                .filter_map(|key| index.get(key.as_str()).copied())
+                .collect();
+            members.sort_unstable();
+            members.dedup();
+            (format!("{WL_GENRE}{id}"), name.as_str(), members)
+        })
+        .filter(|(_, _, members)| !members.is_empty())
+        .collect();
+    let chosen = |at: usize| on.contains(&genres[at].0);
+    // Every title goes to its most specific genre among `showing`.
+    let assign = |showing: &[usize]| -> Vec<Vec<usize>> {
+        let mut assigned = vec![Vec::new(); genres.len()];
+        for title in 0..list.titles.len() {
+            if let Some(&at) = showing
+                .iter()
+                .filter(|&&at| genres[at].2.binary_search(&title).is_ok())
+                .min_by_key(|&&at| (genres[at].2.len(), at))
+            {
+                assigned[at].push(title);
+            }
+        }
+        assigned
+    };
+    // Lume's picks: drop the weakest until each has enough titles of its own and few remain.
+    let mut picks: Vec<usize> = (0..genres.len())
+        .filter(|&at| {
+            !chosen(at) && !hidden.contains(&genres[at].0) && genres[at].2.len() >= GENRE_MIN
+        })
+        .collect();
+    let assigned = loop {
+        let showing: Vec<usize> = picks
+            .iter()
+            .copied()
+            .chain((0..genres.len()).filter(|&at| chosen(at)))
+            .collect();
+        let assigned = assign(&showing);
+        let weakest = picks
+            .iter()
+            .copied()
+            .min_by_key(|&at| (assigned[at].len(), std::cmp::Reverse(at)));
+        match weakest {
+            Some(at) if assigned[at].len() < GENRE_MIN || picks.len() > GENRE_AUTO => {
+                picks.retain(|&pick| pick != at);
+            }
+            _ => break assigned,
+        }
+    };
+    let mut showing: Vec<usize> = (0..genres.len())
+        .filter(|&at| picks.contains(&at) || chosen(at))
+        .collect();
+    showing.sort_by_key(|&at| std::cmp::Reverse(assigned[at].len()));
+    let rows = showing
+        .iter()
+        .map(|&at| {
+            let items = assigned[at]
+                .iter()
+                .take(ROW_LIMIT)
+                .map(|&title| list.titles[title].item.clone())
+                .collect();
+            row(&genres[at].0, genres[at].1, None, items)
+        })
+        .collect();
+    let mut rest: Vec<usize> = (0..genres.len())
+        .filter(|at| !showing.contains(at))
+        .collect();
+    rest.sort_by_key(|&at| std::cmp::Reverse(genres[at].2.len()));
+    let listed = showing
+        .iter()
+        .chain(&rest)
+        .map(|&at| (genres[at].0.clone(), genres[at].1.to_owned()))
+        .collect();
+    let default_off = (0..genres.len())
+        .filter(|at| !picks.contains(at))
+        .map(|at| genres[at].0.clone())
+        .collect();
+    (rows, listed, default_off)
 }
 
 /// Today's date as "YYYY-MM-DD" (UTC), to tell released titles from coming ones.
@@ -364,6 +471,8 @@ pub struct Client {
     /// Every row Spotlight could show at the last load (id, title), shown or hidden, in
     /// Lume's default order: the row chooser lists them.
     pub available: Vec<(String, String)>,
+    /// The watchlist's genres with their titles, and when they were read (they change rarely).
+    genres: Option<(Instant, Vec<Genre>)>,
 }
 
 impl Client {
@@ -378,6 +487,7 @@ impl Client {
             token_path: preferences_directory.join("plex-token"),
             server_path: preferences_directory.join("plex-server"),
             server: None,
+            genres: None,
             available: Vec::new(),
         }
     }
@@ -1005,8 +1115,14 @@ impl Client {
         Ok(Watchlist { titles, genres })
     }
 
-    /// The watchlist's biggest genres: Plex filters the watchlist by genre itself.
-    fn watchlist_genres(&self, token: &str) -> Vec<(String, String, Vec<String>)> {
+    /// Every watchlist genre with all of its titles: Plex filters the watchlist by genre
+    /// itself. Kept for a few hours, as genres rarely change.
+    fn watchlist_genres(&mut self, token: &str) -> Vec<(String, String, Vec<String>)> {
+        if let Some((read, genres)) = &self.genres
+            && read.elapsed() < GENRES_STALE
+        {
+            return genres.clone();
+        }
         let listed = match self.get_json_sized(
             &discover_base(),
             token,
@@ -1020,44 +1136,69 @@ impl Client {
                 return Vec::new();
             }
         };
-        let mut genres: Vec<(u64, String, String, Vec<String>)> =
-            listed["MediaContainer"]["Directory"]
+        let keys_of = |reply: &Value| -> Vec<String> {
+            reply["MediaContainer"]["Metadata"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|entry| {
-                    let id = genre_id(entry)?;
-                    let name = entry["title"]
-                        .as_str()
-                        .filter(|name| !name.is_empty())?
-                        .to_owned();
-                    let found = self
-                        .get_json_sized(
-                            &discover_base(),
-                            token,
-                            &format!("/library/sections/watchlist/all?genre={id}"),
-                            0,
-                            ROW_LIMIT,
-                        )
-                        .ok()?;
-                    let keys: Vec<String> = found["MediaContainer"]["Metadata"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|title| title["ratingKey"].as_str().map(str::to_owned))
-                        .collect();
-                    let count = found["MediaContainer"]["totalSize"]
-                        .as_u64()
-                        .unwrap_or(keys.len() as u64);
-                    (count >= GENRE_MIN).then_some((count, id, name, keys))
-                })
-                .collect();
-        genres.sort_by_key(|genre| std::cmp::Reverse(genre.0));
-        genres
+                .filter_map(|title| title["ratingKey"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let mut complete = true;
+        let genres: Vec<(String, String, Vec<String>)> = listed["MediaContainer"]["Directory"]
+            .as_array()
             .into_iter()
-            .take(GENRE_ROWS)
-            .map(|(_, id, name, keys)| (id, name, keys))
-            .collect()
+            .flatten()
+            .filter_map(|entry| {
+                let id = genre_id(entry)?;
+                let name = entry["title"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())?
+                    .to_owned();
+                let path = format!("/library/sections/watchlist/all?genre={id}");
+                // A page of the genre's titles: just their ids where Plex allows it.
+                let page = |start: u64| {
+                    self.get_json_sized(
+                        &discover_base(),
+                        token,
+                        &format!("{path}&includeFields=ratingKey"),
+                        start,
+                        WATCHLIST_PAGE,
+                    )
+                    .ok()
+                    .filter(|reply| {
+                        !keys_of(reply).is_empty()
+                            || reply["MediaContainer"]["totalSize"].as_u64() == Some(0)
+                    })
+                    .or_else(|| {
+                        self.get_json_sized(&discover_base(), token, &path, start, WATCHLIST_PAGE)
+                            .ok()
+                    })
+                };
+                let mut keys = Vec::new();
+                loop {
+                    let Some(found) = page(keys.len() as u64) else {
+                        complete = false;
+                        return None;
+                    };
+                    let more = keys_of(&found);
+                    let total = found["MediaContainer"]["totalSize"].as_u64();
+                    let short = more.len() < WATCHLIST_PAGE;
+                    keys.extend(more);
+                    if short
+                        || total.is_none_or(|total| keys.len() as u64 >= total)
+                        || keys.len() >= WATCHLIST_MAX
+                    {
+                        break;
+                    }
+                }
+                Some((id, name, keys))
+            })
+            .collect();
+        if complete && !genres.is_empty() {
+            self.genres = Some((Instant::now(), genres.clone()));
+        }
+        genres
     }
 
     /// From the user's own movie and TV libraries: top rated not yet watched, most played.
@@ -1802,16 +1943,9 @@ mod tests {
         let sooner = title("sooner", false, 0., "2026-12-25");
         let list = Watchlist {
             titles: vec![owned, streaming, elsewhere, unchecked, coming, sooner],
-            genres: vec![
-                (
-                    "g1".into(),
-                    "Drama".into(),
-                    vec!["elsewhere".into(), "gone".into(), "owned".into()],
-                ),
-                ("g2".into(), "Empty".into(), vec!["gone".into()]),
-            ],
+            genres: Vec::new(),
         };
-        let (rows, available) = watchlist_rows(&list, "2026-12-05");
+        let (rows, available, _) = watchlist_rows(&list, "2026-12-05", &[], &[]);
         let keys = |id: &str| -> Vec<String> {
             rows.iter()
                 .find(|row| row.id == id)
@@ -1838,11 +1972,8 @@ mod tests {
         assert_eq!(keys(WL_NUVIO), ["elsewhere"]);
         // Not out yet, soonest first.
         assert_eq!(keys(WL_SOON), ["sooner", "coming"]);
-        // Genre rows keep Plex's order and drop titles no longer on the watchlist.
-        assert_eq!(keys("watchlist.genre.g1"), ["elsewhere", "owned"]);
         // An empty row is not shown, but can still be chosen in the row chooser.
         assert!(rows.iter().all(|row| !row.items.is_empty()));
-        assert!(!rows.iter().any(|row| row.id == "watchlist.genre.g2"));
         let ids: Vec<&str> = available.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(
             ids,
@@ -1852,9 +1983,96 @@ mod tests {
                 WL_TOP_TV,
                 WL_SERVICES,
                 WL_NUVIO,
-                WL_SOON,
-                "watchlist.genre.g1",
-                "watchlist.genre.g2"
+                WL_SOON
+            ]
+        );
+        // A row the user turned off stays off.
+        let (rows, _, _) = watchlist_rows(&list, "2026-12-05", &[WL_NEW.into()], &[]);
+        assert!(!rows.iter().any(|row| row.id == WL_NEW));
+    }
+
+    #[test]
+    fn each_watchlist_title_sits_in_its_most_specific_genre() {
+        // 12 titles: all Drama, ten Action, four Westerns, three Sci-Fi, two Documentaries
+        // (too few for a row of their own; the third key is no longer on the watchlist).
+        let titles: Vec<Watched> = (0..12)
+            .map(|at| Watched {
+                item: Item {
+                    key: format!("t{at}"),
+                    title: format!("t{at}"),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        let keys = |list: &[usize]| list.iter().map(|at| format!("t{at}")).collect::<Vec<_>>();
+        let list = Watchlist {
+            titles,
+            genres: vec![
+                (
+                    "drama".into(),
+                    "Drama".into(),
+                    keys(&(0..12).collect::<Vec<_>>()),
+                ),
+                (
+                    "action".into(),
+                    "Action".into(),
+                    keys(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+                ),
+                ("western".into(), "Western".into(), keys(&[0, 1, 2, 3])),
+                ("scifi".into(), "Sci-Fi".into(), keys(&[4, 5, 6])),
+                ("docs".into(), "Documentary".into(), keys(&[10, 11, 99])),
+            ],
+        };
+        let shown = |hidden: &[String], on: &[String]| {
+            let (rows, available, off) = watchlist_rows(&list, "2026-12-05", hidden, on);
+            let genres: Vec<(String, Vec<String>)> = rows
+                .into_iter()
+                .filter(|row| row.id.starts_with(WL_GENRE))
+                .map(|row| {
+                    (
+                        row.id.trim_start_matches(WL_GENRE).to_owned(),
+                        row.items.into_iter().map(|item| item.key).collect(),
+                    )
+                })
+                .collect();
+            (genres, available, off)
+        };
+        let (genres, available, off) = shown(&[], &[]);
+        // No title twice; the biggest own share first. Drama would keep only the two
+        // documentaries, too few, so Lume leaves it off; those two then have no genre row.
+        assert_eq!(
+            genres,
+            vec![
+                ("western".to_string(), keys(&[0, 1, 2, 3])),
+                ("action".to_string(), keys(&[7, 8, 9])),
+                ("scifi".to_string(), keys(&[4, 5, 6])),
+            ]
+        );
+        assert_eq!(off, ["watchlist.genre.drama", "watchlist.genre.docs"]);
+        // Every genre is in the chooser, the ones showing first.
+        let ids: Vec<&str> = available[6..].iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "watchlist.genre.western",
+                "watchlist.genre.action",
+                "watchlist.genre.scifi",
+                "watchlist.genre.drama",
+                "watchlist.genre.docs"
+            ]
+        );
+        // Documentary turned on takes its titles; Western turned off passes its on to Action.
+        let (genres, _, _) = shown(
+            &["watchlist.genre.western".into()],
+            &["watchlist.genre.docs".into()],
+        );
+        assert_eq!(
+            genres,
+            vec![
+                ("action".to_string(), keys(&[0, 1, 2, 3, 7, 8, 9])),
+                ("scifi".to_string(), keys(&[4, 5, 6])),
+                ("docs".to_string(), keys(&[10, 11])),
             ]
         );
     }
