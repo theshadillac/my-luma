@@ -6286,6 +6286,7 @@ fn seerr_panel(out: &mut Scene, state: &State, assets: &Assets) {
             .t(match info.status {
                 crate::seerr::Status::New => "seerrNew",
                 crate::seerr::Status::Requested => "seerrRequested",
+                crate::seerr::Status::Failed => "seerrFailed",
                 crate::seerr::Status::Partly => "seerrPartly",
                 crate::seerr::Status::Available => "seerrAvailable",
             })
@@ -6340,6 +6341,7 @@ fn seerr_panel(out: &mut Scene, state: &State, assets: &Assets) {
             }
             SeerrAction::All => language.t("seerrRequestAll").to_owned(),
             SeerrAction::Nuvio => language.t("watchInNuvio").to_owned(),
+            SeerrAction::Retry => language.t("seerrRetry").to_owned(),
             SeerrAction::Close => language.t("close").to_owned(),
         };
         let primary = !matches!(action, SeerrAction::Close);

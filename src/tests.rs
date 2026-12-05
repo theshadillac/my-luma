@@ -6392,6 +6392,7 @@ fn holding_ok_on_a_spotlight_title_requests_it_from_seerr() {
             tmdb: 508,
             status: Status::New,
             seasons: vec![1, 2, 3],
+            failed: Vec::new(),
         }),
     );
     let draws = scene(&state).draw;
@@ -6432,6 +6433,7 @@ fn holding_ok_on_a_spotlight_title_requests_it_from_seerr() {
             tmdb: 508,
             status: Status::Requested,
             seasons: vec![],
+            failed: Vec::new(),
         }),
     );
     assert_eq!(
@@ -6582,6 +6584,7 @@ fn titles_nowhere_else_can_open_in_nuvio_by_their_tmdb_id() {
             tmdb: 1396,
             status: Status::Available,
             seasons: vec![1],
+            failed: Vec::new(),
         }),
     );
     let actions = state.seerr_actions();
@@ -6705,4 +6708,71 @@ fn the_watchlist_tab_keeps_its_own_rows_beside_spotlight() {
     // Leaving the chooser lands on its Settings row.
     state.back();
     assert_eq!(state.focus, Target::Setting(WATCHLIST_ROWS_ROW));
+}
+
+#[test]
+fn a_request_seerr_failed_can_be_retried_from_the_panel() {
+    use crate::seerr::{Info, Status};
+    use crate::state::{SeerrAction, SeerrAsk, SeerrPhase};
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.spotlight_open = true;
+    state.page = crate::state::Page::Apps;
+    let discover = "5d77682954f42c001f8c2a6b";
+    state.spotlight_loaded(Ok(vec![crate::plex::Row {
+        id: "watchlist.new".into(),
+        title: "Newly added".into(),
+        service: None,
+        items: vec![crate::plex::Item {
+            key: discover.into(),
+            title: "Hunter Hunter".into(),
+            ..Default::default()
+        }],
+    }]));
+    state.focus = Target::SpotlightCard(0, 0);
+    state.hold();
+    assert_eq!(
+        state.take_seerr_asks(),
+        vec![SeerrAsk::Info(discover.into())]
+    );
+    state.seerr_info(
+        discover,
+        Ok(Info {
+            show: false,
+            tmdb: 576_712,
+            status: Status::Failed,
+            seasons: Vec::new(),
+            failed: vec![42],
+        }),
+    );
+    // No second request; Retry first, then Close.
+    assert_eq!(
+        state.seerr_actions(),
+        vec![SeerrAction::Retry, SeerrAction::Close]
+    );
+    let texts = drawn_texts(&state);
+    assert!(
+        texts
+            .iter()
+            .any(|(text, _)| text.starts_with("The request failed in Seerr"))
+    );
+    assert!(texts.iter().any(|(text, _)| text == "Retry the request"));
+    assert_eq!(state.focus, Target::SeerrAction(0));
+    assert_eq!(state.activate(), vec![]);
+    assert_eq!(
+        state.take_seerr_asks(),
+        vec![SeerrAsk::Retry(discover.into(), vec![42])]
+    );
+    assert_eq!(state.seerr.as_ref().unwrap().phase, SeerrPhase::Sending);
+    state.seerr_requested(discover, Ok(()));
+    assert!(matches!(
+        state.seerr.as_ref().unwrap().phase,
+        SeerrPhase::Sent(_)
+    ));
+    // A retry Seerr refuses says why.
+    state.seerr_requested(discover, Err("Seerr no longer has this request".into()));
+    assert_eq!(
+        state.seerr.as_ref().unwrap().phase,
+        SeerrPhase::Failed("Seerr no longer has this request".into())
+    );
 }

@@ -6832,5 +6832,39 @@
     "sv": "Rader i bevakningslistan",
     "cs": "Řady seznamu",
     "ca": "Files de la llista"
+  },
+  "seerrFailed": {
+    "en": "The request failed in Seerr: Radarr or Sonarr didn't take it. Try again?",
+    "de": "Die Anfrage ist in Seerr fehlgeschlagen: Radarr oder Sonarr hat sie nicht angenommen. Erneut versuchen?",
+    "es": "La solicitud falló en Seerr: Radarr o Sonarr no la aceptó. ¿Reintentar?",
+    "zh": "Seerr 中的请求失败：Radarr 或 Sonarr 未接受。要重试吗？",
+    "zh-tw": "Seerr 中的請求失敗：Radarr 或 Sonarr 未接受。要重試嗎？",
+    "pt": "O pedido falhou no Seerr: o Radarr ou o Sonarr não o aceitou. Tentar de novo?",
+    "it": "La richiesta non è riuscita in Seerr: Radarr o Sonarr non l'ha accettata. Riprovare?",
+    "ru": "Запрос в Seerr не выполнен: Radarr или Sonarr его не принял. Повторить?",
+    "pl": "Prośba w Seerr się nie powiodła: Radarr lub Sonarr jej nie przyjął. Spróbować ponownie?",
+    "fr": "La demande a échoué dans Seerr : Radarr ou Sonarr ne l'a pas acceptée. Réessayer ?",
+    "vi": "Yêu cầu trong Seerr đã thất bại: Radarr hoặc Sonarr không nhận. Thử lại?",
+    "nl": "Het verzoek is mislukt in Seerr: Radarr of Sonarr nam het niet aan. Opnieuw proberen?",
+    "sv": "Begäran misslyckades i Seerr: Radarr eller Sonarr tog inte emot den. Försöka igen?",
+    "cs": "Požadavek v Seerr selhal: Radarr nebo Sonarr ho nepřijal. Zkusit znovu?",
+    "ca": "La sol·licitud ha fallat a Seerr: Radarr o Sonarr no l'ha acceptada. Tornar-ho a provar?"
+  },
+  "seerrRetry": {
+    "en": "Retry the request",
+    "de": "Anfrage erneut senden",
+    "es": "Reintentar la solicitud",
+    "zh": "重试请求",
+    "zh-tw": "重試請求",
+    "pt": "Repetir o pedido",
+    "it": "Riprova la richiesta",
+    "ru": "Повторить запрос",
+    "pl": "Ponów prośbę",
+    "fr": "Relancer la demande",
+    "vi": "Thử lại yêu cầu",
+    "nl": "Verzoek opnieuw sturen",
+    "sv": "Försök igen",
+    "cs": "Zopakovat požadavek",
+    "ca": "Torna a provar la sol·licitud"
   }
 }

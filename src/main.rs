@@ -1369,6 +1369,9 @@ fn run() -> Result<(), String> {
             match ask {
                 state::SeerrAsk::Info(key) => wallpaper_service.seerr_info(key),
                 state::SeerrAsk::Tmdb(key) => wallpaper_service.tmdb(key),
+                state::SeerrAsk::Retry(key, requests) => {
+                    wallpaper_service.seerr_retry(key, requests)
+                }
                 state::SeerrAsk::Request(key, show, tmdb, seasons) => {
                     wallpaper_service.seerr_request(key, show, tmdb, seasons)
                 }

@@ -474,6 +474,8 @@ pub enum SeerrAction {
     All,
     /// Open the title in Nuvio Native.
     Nuvio,
+    /// Send the title's failed Seerr requests again.
+    Retry,
     Close,
 }
 
@@ -483,6 +485,8 @@ pub enum SeerrAsk {
     Info(String),
     /// Look up a Discover title's TMDB id, to open it in Nuvio.
     Tmdb(String),
+    /// Retry a title's failed Seerr requests: its key and Seerr's request ids.
+    Retry(String, Vec<u64>),
     Request(String, bool, u64, Option<Vec<u32>>),
 }
 
@@ -2485,6 +2489,9 @@ impl State {
                 actions.push(SeerrAction::All);
             } else if open {
                 actions.push(SeerrAction::Movie);
+            }
+            if info.status == crate::seerr::Status::Failed {
+                actions.push(SeerrAction::Retry);
             }
         }
         if let Some(panel) = &self.seerr
@@ -4765,6 +4772,14 @@ impl State {
                     return vec![];
                 };
                 let (show, tmdb) = (info.show, info.tmdb);
+                if action == Some(SeerrAction::Retry) {
+                    self.seerr_asks
+                        .push(SeerrAsk::Retry(panel.key.clone(), info.failed.clone()));
+                    panel.phase = SeerrPhase::Sending;
+                    self.focus = Target::SeerrAction(0);
+                    self.dirty = true;
+                    return vec![];
+                }
                 let seasons = match action {
                     Some(SeerrAction::Movie | SeerrAction::All) => None,
                     Some(SeerrAction::Latest(season)) => Some(vec![season]),

@@ -152,6 +152,8 @@ enum Command {
     /// Ask Seerr about a Spotlight title (by its Discover key).
     SeerrInfo(String),
     Tmdb(String),
+    /// Retry a title's failed Seerr requests (key, Seerr's request ids).
+    SeerrRetry(String, Vec<u64>),
     /// Request a title from Seerr: its key, whether it's a show, its TMDB id and the seasons
     /// (none for all).
     SeerrRequest(String, bool, u64, Option<Vec<u32>>),
@@ -260,6 +262,11 @@ impl Service {
     /// Asks Seerr about a Spotlight title; answered by `Event::SeerrInfo`.
     pub fn seerr_info(&self, key: String) {
         let _ = self.wake.send(Command::SeerrInfo(key));
+    }
+
+    /// Retries a title's failed Seerr requests; answered by `Event::SeerrRequested`.
+    pub fn seerr_retry(&self, key: String, requests: Vec<u64>) {
+        let _ = self.wake.send(Command::SeerrRetry(key, requests));
     }
 
     /// Looks up a Discover title's TMDB id; answered by `Event::Tmdb`.
@@ -867,6 +874,10 @@ fn worker(
                 .tmdb(&key)
                 .and_then(|(show, tmdb)| seerr.info(show, tmdb));
             sender.send(Event::SeerrInfo(key, info)).is_ok()
+        }
+        Command::SeerrRetry(key, requests) => {
+            let sent = seerr.retry(&requests);
+            sender.send(Event::SeerrRequested(key, sent)).is_ok()
         }
         Command::Tmdb(key) => {
             let found = plex.tmdb(&key);

@@ -15,6 +15,8 @@ pub struct Info {
     pub status: Status,
     /// A show's seasons (not specials), oldest first.
     pub seasons: Vec<u32>,
+    /// Seerr's ids of this title's requests that failed (Radarr or Sonarr refused them).
+    pub failed: Vec<u64>,
 }
 
 /// Seerr's media status.
@@ -24,6 +26,8 @@ pub enum Status {
     New,
     /// Requested, waiting for approval or download.
     Requested,
+    /// Requested, but the request failed; it can be retried.
+    Failed,
     /// Some of it is in the library (seasons of a show).
     Partly,
     /// In the library.
@@ -125,6 +129,29 @@ impl Seerr {
         Ok(info_of(&reply, show, tmdb))
     }
 
+    /// Sends failed requests again, by Seerr's request ids.
+    pub fn retry(&self, requests: &[u64]) -> Result<(), String> {
+        let (server, key) = self
+            .connection()
+            .ok_or("Add your Seerr address and API key on the phone page first")?;
+        for id in requests {
+            let response = self
+                .agent
+                .post(&format!("{server}/api/v1/request/{id}/retry"))
+                .header("X-Api-Key", &key)
+                .header("Accept", "application/json")
+                .send_empty()
+                .map_err(|_| "Seerr couldn't be reached")?;
+            match response.status().as_u16() {
+                200 | 201 | 204 => {}
+                401 | 403 => return Err("Seerr didn't accept the retry".into()),
+                404 => return Err("Seerr no longer has this request".into()),
+                code => return Err(format!("Seerr answered {code}")),
+            }
+        }
+        Ok(())
+    }
+
     /// Requests a movie, or a show's seasons (`None` for all of them).
     pub fn request(&self, show: bool, tmdb: u64, seasons: Option<&[u32]>) -> Result<(), String> {
         let (server, key) = self
@@ -159,7 +186,16 @@ impl Seerr {
 
 /// Seerr's movie or show page, read down to what Lume shows.
 fn info_of(reply: &Value, show: bool, tmdb: u64) -> Info {
+    // Seerr's request statuses: 1 pending, 2 approved, 3 declined, 4 failed, 5 completed.
+    let failed: Vec<u64> = reply["mediaInfo"]["requests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|request| request["status"].as_u64() == Some(4))
+        .filter_map(|request| request["id"].as_u64())
+        .collect();
     let status = match reply["mediaInfo"]["status"].as_u64() {
+        Some(2 | 3) if !failed.is_empty() => Status::Failed,
         Some(2 | 3) => Status::Requested,
         Some(4) => Status::Partly,
         Some(5) => Status::Available,
@@ -180,6 +216,7 @@ fn info_of(reply: &Value, show: bool, tmdb: u64) -> Info {
         tmdb,
         status,
         seasons,
+        failed,
     }
 }
 
@@ -223,6 +260,14 @@ mod tests {
         let info = info_of(&show, true, 1399);
         assert_eq!(info.status, Status::Requested);
         assert_eq!(info.seasons, vec![1, 2]);
+        assert!(info.failed.is_empty());
+        // A request Radarr refused: Failed, with its id to retry.
+        let refused = serde_json::json!({"mediaInfo": {"status": 3, "requests": [
+            {"id": 41, "status": 2}, {"id": 42, "status": 4}
+        ]}});
+        let info = info_of(&refused, false, 508);
+        assert_eq!(info.status, Status::Failed);
+        assert_eq!(info.failed, vec![42]);
         assert!(valid_server("http://10.0.0.15:5055"));
         assert!(!valid_server("ftp://x"));
         assert!(valid_key("MTY5MjQ4MzQ1NjEyMzQ1Njc4OTAxMjM0NTY="));
