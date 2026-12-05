@@ -1,7 +1,7 @@
 {
   "note": "Items already reviewed with Stephen. Keys are URLs or repo@version.",
   "repos": {
-    "Seagey/couch-tv": "106e57a93a5e4b32596d69bca023a31bc3f01ce2",
+    "Seagey/couch-tv": "beca7c3f12d1cf8dfc1bdbfde60ebaeff974fe5d",
     "techgenius1/tvOS-Launcher": "14973fcb38f709ff99b7925e1c7df5f33fb8ce27",
     "aabytt/custom-screensaver-aerial": "74ea5f928c6afed340783ab9a80669d06490421a",
     "kitsuned/AltHome": "a67385151486347394c6ac6e8af8da61e6c72685",
@@ -55,14 +55,18 @@
     "andrk774/lg-my-tv": "64062df4df31216605707193027f7127d4b599f8",
     "OdinKubus/Leva": "7bd843f62c45352b2080cf6fa34a006e39e1d42f",
     "Lycaennaa/BlueLightFilterLG": "e965e057a97e2f625f1e2605426730fe661f5dfa",
-    "SunnySide007/lumen-webos": "92d9441613f920f62f18dca6f8f7b9da1e8030d5",
+    "SunnySide007/lumen-webos": "d8d182235a02f98ed28f248593f48d187f45e792",
     "ImmortalBobik/lg-tv-mod": "74fc4ace95fe549a5bdd395ac27683f8c2efa28f",
-    "SUMITH9803/lg-tv-deck": "53cbbff858ecd2ca9f73be398d8527cc216ba92b"
+    "SUMITH9803/lg-tv-deck": "53cbbff858ecd2ca9f73be398d8527cc216ba92b",
+    "Scoty/Splendid": "3b1cc5cc51681564d8a562a4f1fc37f0f61930cd",
+    "TesseraShell/TesseraHome": "422ba08f822c6dfb3b442f1c5e23673935125fdf",
+    "astelmach20/tv-home": "75608d3f0993b180c9d11082618973687352392c",
+    "ArtinAbiri/lg-luma-builds": "51fca6abdb3a5f8cb92d6f1f2746a8ca1fe1d860"
   },
   "releases": {
-    "ecklf/lg-luma": "v2.19 merged; 3.0.0-3.4.0 reviewed 2026-11-16; main to a3e4234 reviewed 2026-11-17; 3.5.0-3.6.2 reviewed 2026-11-18 (latest v3.6.2); 3.7.0-3.10.0 reviewed 2026-11-19 (latest v3.10.0); 3.10.1-3.11.0 reviewed 2026-11-20 (latest v3.11.0); 3.11.1-3.12.0 reviewed 2026-11-21 (latest v3.12.0); 3.12.1-3.13.0 and main to bd13c9a (#365, #370) reviewed 2026-11-22 (latest v3.13.0); main to 4d78dd6 (#388, Homebrew docs) reviewed 2026-11-23 (latest still v3.13.0); 3.13.1-3.13.2 and main to f8f7eba (#393, #396, #397, #400) reviewed 2026-11-24 (latest v3.13.2); 3.13.3-3.13.4 and main to 22e7180 (#403, #334, #359-#362) reviewed 2026-11-25 (latest v3.13.4); 3.13.5 (packages #334, #359-#362, already reviewed) and main to 35e1af2 reviewed 2026-11-26 (latest v3.13.5); main to 54a0fa3 (#364, #373, #411 docs) reviewed 2026-11-27 (latest still v3.13.5); 2026-11-28 no change (main 54a0fa3, latest v3.13.5); 2026-11-29 no change (main 54a0fa3, latest v3.13.5); main to 14458c3 (dc8f139, 37e475f, 14458c3) reviewed 2026-11-30 (latest still v3.13.5); v3.14.0 (packages already reviewed items) and main to 8e7ca79 (f6fb1da CI, #418 docs) reviewed 2026-12-01 (latest v3.14.0); main to 281c5de (#415, #414, #313, #374) reviewed 2026-12-02 (latest still v3.14.0); 2026-12-03 no change (main 281c5de, latest v3.14.0); 2026-12-04 no change (main 281c5de, latest v3.14.0)",
+    "ecklf/lg-luma": "v2.19 merged; 3.0.0-3.4.0 reviewed 2026-11-16; main to a3e4234 reviewed 2026-11-17; 3.5.0-3.6.2 reviewed 2026-11-18 (latest v3.6.2); 3.7.0-3.10.0 reviewed 2026-11-19 (latest v3.10.0); 3.10.1-3.11.0 reviewed 2026-11-20 (latest v3.11.0); 3.11.1-3.12.0 reviewed 2026-11-21 (latest v3.12.0); 3.12.1-3.13.0 and main to bd13c9a (#365, #370) reviewed 2026-11-22 (latest v3.13.0); main to 4d78dd6 (#388, Homebrew docs) reviewed 2026-11-23 (latest still v3.13.0); 3.13.1-3.13.2 and main to f8f7eba (#393, #396, #397, #400) reviewed 2026-11-24 (latest v3.13.2); 3.13.3-3.13.4 and main to 22e7180 (#403, #334, #359-#362) reviewed 2026-11-25 (latest v3.13.4); 3.13.5 (packages #334, #359-#362, already reviewed) and main to 35e1af2 reviewed 2026-11-26 (latest v3.13.5); main to 54a0fa3 (#364, #373, #411 docs) reviewed 2026-11-27 (latest still v3.13.5); 2026-11-28 no change (main 54a0fa3, latest v3.13.5); 2026-11-29 no change (main 54a0fa3, latest v3.13.5); main to 14458c3 (dc8f139, 37e475f, 14458c3) reviewed 2026-11-30 (latest still v3.13.5); v3.14.0 (packages already reviewed items) and main to 8e7ca79 (f6fb1da CI, #418 docs) reviewed 2026-12-01 (latest v3.14.0); main to 281c5de (#415, #414, #313, #374) reviewed 2026-12-02 (latest still v3.14.0); 2026-12-03 no change (main 281c5de, latest v3.14.0); 2026-12-04 no change (main 281c5de, latest v3.14.0); 2026-12-05 no change (main 281c5de, latest v3.14.0)",
     "aabytt/custom-screensaver-aerial": "v3.1.1 reviewed 2026-11-19; v3.1.2 (webOS 4 support, #110) reviewed 2026-11-26",
-    "webosbrew/apps-repo": "com.ecklf.luma listed (6a3fea1) noted 2026-11-23; site/category changes to bc55f62 reviewed 2026-11-26, no new launcher apps; site/stats changes to 57ceaea reviewed 2026-11-28, no new launcher apps; 2026-11-29 no change (57ceaea); 2026-11-30 no change (57ceaea); 2026-12-01 no change (57ceaea); 2026-12-02 no change (57ceaea); 2026-12-03 no change (57ceaea); 2026-12-04 no change (57ceaea)",
+    "webosbrew/apps-repo": "com.ecklf.luma listed (6a3fea1) noted 2026-11-23; site/category changes to bc55f62 reviewed 2026-11-26, no new launcher apps; site/stats changes to 57ceaea reviewed 2026-11-28, no new launcher apps; 2026-11-29 no change (57ceaea); 2026-11-30 no change (57ceaea); 2026-12-01 no change (57ceaea); 2026-12-02 no change (57ceaea); 2026-12-03 no change (57ceaea); 2026-12-04 no change (57ceaea); 2026-12-05 to 1b96184: Home+ (already watched), Native Jelly and Jellyfin-Multiuser added, no new launcher apps",
     "techgenius1/tvOS-Launcher": "2.3.0 (Android, images to webp) reviewed 2026-11-30",
     "ViieeS/mytvlauncher": "v1.3.0 reviewed 2026-12-01",
     "lasharor/cleanyourtv-WebOS": "v1.6.34 (Live TV) reviewed 2026-12-01; v1.6.35 (boot guard, fast start on mount, issue 302 AirPlay report) reviewed 2026-12-03",
@@ -422,7 +426,17 @@
     "https://github.com/Mokto/tvlauncher/commit/325d72c",
     "https://github.com/SunnySide007/lumen-webos",
     "https://github.com/ImmortalBobik/lg-tv-mod",
-    "https://github.com/SUMITH9803/lg-tv-deck"
+    "https://github.com/SUMITH9803/lg-tv-deck",
+    "https://github.com/Scoty/Splendid/blob/3b1cc5c/docs/SAFETY-NET.md",
+    "https://github.com/Scoty/Splendid",
+    "https://github.com/Scoty/Splendid/commit/3cc7c2d",
+    "https://github.com/Seagey/couch-tv/commit/c5f2101",
+    "https://github.com/Seagey/couch-tv/commit/c5b76c7",
+    "https://github.com/SunnySide007/lumen-webos/commit/d8d1822",
+    "https://github.com/TesseraShell/TesseraHome",
+    "https://github.com/astelmach20/tv-home",
+    "https://github.com/ArtinAbiri/lg-luma-builds",
+    "https://github.com/nakomis/naktv"
   ],
-  "note_unreachable": "Lycaennaa/MidnightUIPatcher could not be reached on 2026-11-30, 2026-12-01, 2026-12-02, 2026-12-03 or 2026-12-04 (removed or private)"
+  "note_unreachable": "Lycaennaa/MidnightUIPatcher could not be reached 2026-11-30 to 2026-12-05 (removed or private); OdinKubus/Leva unreachable 2026-12-05"
 }
