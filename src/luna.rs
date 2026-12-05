@@ -274,7 +274,64 @@ pub fn subscribe(
     uri: &str,
     payload: &Value,
     timeout: Duration,
+    on_message: impl FnMut(Value) + Send + 'static,
+) -> Result<(), String> {
+    subscribe_inner(name, uri, payload, timeout, on_message, None)
+}
+
+/// Like `subscribe`, but `on_message` may answer a message with a call (URI and payload) that
+/// goes out on the subscription's own connection, so the service sees the answer come from
+/// the client that subscribed (tvpower's screen saver requests). The service's reply to the
+/// answer is logged.
+pub fn subscribe_answering(
+    name: Option<&str>,
+    uri: &str,
+    payload: &Value,
+    timeout: Duration,
+    mut on_message: impl FnMut(Value) -> Option<(String, Value)> + Send + 'static,
+) -> Result<(), String> {
+    let (outbox, answers) = mpsc::channel::<(String, Value)>();
+    subscribe_inner(
+        name,
+        uri,
+        payload,
+        timeout,
+        move |value| {
+            if let Some(answer) = on_message(value) {
+                let _ = outbox.send(answer);
+            }
+        },
+        Some(answers),
+    )
+}
+
+extern "C" fn log_answer(
+    _handle: *mut c_void,
+    message: *mut c_void,
+    _userdata: *mut c_void,
+) -> bool {
+    if message.is_null() {
+        return true;
+    }
+    // SAFETY: LS2 passes a live message for the duration of this callback.
+    unsafe {
+        let payload = LSMessageGetPayload(message);
+        if !payload.is_null() {
+            let size = libc::strnlen(payload, 400);
+            let bytes = std::slice::from_raw_parts(payload.cast::<u8>(), size);
+            eprintln!("Luna answer replied: {}", String::from_utf8_lossy(bytes));
+        }
+    }
+    true
+}
+
+fn subscribe_inner(
+    name: Option<&str>,
+    uri: &str,
+    payload: &Value,
+    timeout: Duration,
     mut on_message: impl FnMut(Value) + Send + 'static,
+    answers: Option<mpsc::Receiver<(String, Value)>>,
 ) -> Result<(), String> {
     let name = name
         .map(CString::new)
@@ -328,6 +385,30 @@ pub fn subscribe(
             loop {
                 // SAFETY: this thread alone drives the connection's private context.
                 unsafe { g_main_context_iteration(connection.context, 1) };
+                // Answers the handler asked for go out on this same connection.
+                for (uri, payload) in answers.iter().flat_map(|answers| answers.try_iter()) {
+                    let (Ok(uri), Ok(payload)) =
+                        (CString::new(uri), CString::new(payload.to_string()))
+                    else {
+                        continue;
+                    };
+                    let mut error = Error::new();
+                    let mut token = 0;
+                    // SAFETY: the strings outlive the call; the reply callback needs no data.
+                    if !unsafe {
+                        LSCallOneReply(
+                            connection.handle,
+                            uri.as_ptr(),
+                            payload.as_ptr(),
+                            log_answer,
+                            ptr::null_mut(),
+                            &mut token,
+                            &mut error,
+                        )
+                    } {
+                        eprintln!("Luna answer: {}", error.describe("call submission"));
+                    }
+                }
             }
         })
         .map_err(|error| error.to_string())?;
