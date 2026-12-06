@@ -1,9 +1,9 @@
 {
   "note": "Items already reviewed with Stephen. Keys are URLs or repo@version.",
   "repos": {
-    "Seagey/couch-tv": "beca7c3f12d1cf8dfc1bdbfde60ebaeff974fe5d",
+    "Seagey/couch-tv": "7a4cf67ee7f9d6c93da24d191559feb3f0a180b9",
     "techgenius1/tvOS-Launcher": "14973fcb38f709ff99b7925e1c7df5f33fb8ce27",
-    "aabytt/custom-screensaver-aerial": "74ea5f928c6afed340783ab9a80669d06490421a",
+    "aabytt/custom-screensaver-aerial": "3a6741cfdf6b3452e10b476ea676570ad7e472fd",
     "kitsuned/AltHome": "a67385151486347394c6ac6e8af8da61e6c72685",
     "mareklarek/webos10-homescreen-customization": "80e39c822097a933fd49c2a23ff5cdfbf9e54763",
     "webosbrew/custom-screensaver": "90666c19112ec77d6c2b1b84ae7db7d914285e92",
@@ -16,7 +16,7 @@
     "kennysarnoski-jarvis/webos-dock": "2ff7150e3322ea89d060fa5bea053d83f0125725",
     "lasharor/cleanyourtv-WebOS": "52c1701bc864a70565629da69a9ace70e7f3dcf6",
     "axellaffite/openhome-webos": "105682e1986a90cca1868a2452ee3b59decb73f3",
-    "Mokto/tvlauncher": "49621e8026ec0f222782a96109eee26b9405d02b",
+    "Mokto/tvlauncher": "0e2ec3fc4fddedbe0fae78a3c6d2e818186a0db7",
     "joaowatanabe/webos-tv-enhancer": "9230bc5bbeec8e4717d582cd3d3793dde7372de8",
     "TheLord83/CleanFrame-webos": "8aeded9021f5e683f40570d08046579bc33aafa8",
     "File48/webos-homescreen": "e3b4851ef45b1f9c52e645f919008da214a726af",
@@ -57,22 +57,30 @@
     "Lycaennaa/BlueLightFilterLG": "e965e057a97e2f625f1e2605426730fe661f5dfa",
     "SunnySide007/lumen-webos": "d8d182235a02f98ed28f248593f48d187f45e792",
     "ImmortalBobik/lg-tv-mod": "74fc4ace95fe549a5bdd395ac27683f8c2efa28f",
-    "SUMITH9803/lg-tv-deck": "53cbbff858ecd2ca9f73be398d8527cc216ba92b",
-    "Scoty/Splendid": "3b1cc5cc51681564d8a562a4f1fc37f0f61930cd",
+    "SUMITH9803/lg-tv-deck": "9fcb47efa3e07718951cf376346dd270a3289450",
+    "Scoty/Splendid": "c8d7bc0b38b8a9e3402fbf1291828d6c9a4eb8b0",
     "TesseraShell/TesseraHome": "422ba08f822c6dfb3b442f1c5e23673935125fdf",
     "astelmach20/tv-home": "75608d3f0993b180c9d11082618973687352392c",
-    "ArtinAbiri/lg-luma-builds": "51fca6abdb3a5f8cb92d6f1f2746a8ca1fe1d860"
+    "ArtinAbiri/lg-luma-builds": "51fca6abdb3a5f8cb92d6f1f2746a8ca1fe1d860",
+    "arios601/lg-webos-home-button": "39fe0d2958b8f8838a89f8172a2578e006960eb5",
+    "COValhalla/glasshouse-dock-launcher": "fccd42c1c4b46ac27c7b03d894fbce10e73913a2",
+    "Guidatronics/clarity-webos": "33cb0d22d5f1a2edd72c122188941115f6848afe",
+    "Kurrokin/aurora-tv-os": "cd7315025b99b5dc69139dabc3f4ae73feb62182",
+    "Zedan2552000/webos-clean-tv-launcher": "edde9a775d4fa54521703cdd9aab897544777272",
+    "lg-home-slideshow/lg-webos-tv-home": "5c9f13902b31e9131b707a16c7f1392758e4aedc",
+    "ibrahim2100/smart-tv-mods": "78d2a48ed17dd9a98bae7e6eab62e57017bc4068"
   },
   "releases": {
-    "ecklf/lg-luma": "v2.19 merged; 3.0.0-3.4.0 reviewed 2026-11-16; main to a3e4234 reviewed 2026-11-17; 3.5.0-3.6.2 reviewed 2026-11-18 (latest v3.6.2); 3.7.0-3.10.0 reviewed 2026-11-19 (latest v3.10.0); 3.10.1-3.11.0 reviewed 2026-11-20 (latest v3.11.0); 3.11.1-3.12.0 reviewed 2026-11-21 (latest v3.12.0); 3.12.1-3.13.0 and main to bd13c9a (#365, #370) reviewed 2026-11-22 (latest v3.13.0); main to 4d78dd6 (#388, Homebrew docs) reviewed 2026-11-23 (latest still v3.13.0); 3.13.1-3.13.2 and main to f8f7eba (#393, #396, #397, #400) reviewed 2026-11-24 (latest v3.13.2); 3.13.3-3.13.4 and main to 22e7180 (#403, #334, #359-#362) reviewed 2026-11-25 (latest v3.13.4); 3.13.5 (packages #334, #359-#362, already reviewed) and main to 35e1af2 reviewed 2026-11-26 (latest v3.13.5); main to 54a0fa3 (#364, #373, #411 docs) reviewed 2026-11-27 (latest still v3.13.5); 2026-11-28 no change (main 54a0fa3, latest v3.13.5); 2026-11-29 no change (main 54a0fa3, latest v3.13.5); main to 14458c3 (dc8f139, 37e475f, 14458c3) reviewed 2026-11-30 (latest still v3.13.5); v3.14.0 (packages already reviewed items) and main to 8e7ca79 (f6fb1da CI, #418 docs) reviewed 2026-12-01 (latest v3.14.0); main to 281c5de (#415, #414, #313, #374) reviewed 2026-12-02 (latest still v3.14.0); 2026-12-03 no change (main 281c5de, latest v3.14.0); 2026-12-04 no change (main 281c5de, latest v3.14.0); 2026-12-05 no change (main 281c5de, latest v3.14.0)",
+    "ecklf/lg-luma": "v2.19 merged; 3.0.0-3.4.0 reviewed 2026-11-16; main to a3e4234 reviewed 2026-11-17; 3.5.0-3.6.2 reviewed 2026-11-18 (latest v3.6.2); 3.7.0-3.10.0 reviewed 2026-11-19 (latest v3.10.0); 3.10.1-3.11.0 reviewed 2026-11-20 (latest v3.11.0); 3.11.1-3.12.0 reviewed 2026-11-21 (latest v3.12.0); 3.12.1-3.13.0 and main to bd13c9a (#365, #370) reviewed 2026-11-22 (latest v3.13.0); main to 4d78dd6 (#388, Homebrew docs) reviewed 2026-11-23 (latest still v3.13.0); 3.13.1-3.13.2 and main to f8f7eba (#393, #396, #397, #400) reviewed 2026-11-24 (latest v3.13.2); 3.13.3-3.13.4 and main to 22e7180 (#403, #334, #359-#362) reviewed 2026-11-25 (latest v3.13.4); 3.13.5 (packages #334, #359-#362, already reviewed) and main to 35e1af2 reviewed 2026-11-26 (latest v3.13.5); main to 54a0fa3 (#364, #373, #411 docs) reviewed 2026-11-27 (latest still v3.13.5); 2026-11-28 no change (main 54a0fa3, latest v3.13.5); 2026-11-29 no change (main 54a0fa3, latest v3.13.5); main to 14458c3 (dc8f139, 37e475f, 14458c3) reviewed 2026-11-30 (latest still v3.13.5); v3.14.0 (packages already reviewed items) and main to 8e7ca79 (f6fb1da CI, #418 docs) reviewed 2026-12-01 (latest v3.14.0); main to 281c5de (#415, #414, #313, #374) reviewed 2026-12-02 (latest still v3.14.0); 2026-12-03 no change (main 281c5de, latest v3.14.0); 2026-12-04 no change (main 281c5de, latest v3.14.0); 2026-12-05 no change (main 281c5de, latest v3.14.0); 2026-12-06 no change (main 281c5de, latest v3.14.0)",
     "aabytt/custom-screensaver-aerial": "v3.1.1 reviewed 2026-11-19; v3.1.2 (webOS 4 support, #110) reviewed 2026-11-26",
-    "webosbrew/apps-repo": "com.ecklf.luma listed (6a3fea1) noted 2026-11-23; site/category changes to bc55f62 reviewed 2026-11-26, no new launcher apps; site/stats changes to 57ceaea reviewed 2026-11-28, no new launcher apps; 2026-11-29 no change (57ceaea); 2026-11-30 no change (57ceaea); 2026-12-01 no change (57ceaea); 2026-12-02 no change (57ceaea); 2026-12-03 no change (57ceaea); 2026-12-04 no change (57ceaea); 2026-12-05 to 1b96184: Home+ (already watched), Native Jelly and Jellyfin-Multiuser added, no new launcher apps",
+    "webosbrew/apps-repo": "com.ecklf.luma listed (6a3fea1) noted 2026-11-23; site/category changes to bc55f62 reviewed 2026-11-26, no new launcher apps; site/stats changes to 57ceaea reviewed 2026-11-28, no new launcher apps; 2026-11-29 no change (57ceaea); 2026-11-30 no change (57ceaea); 2026-12-01 no change (57ceaea); 2026-12-02 no change (57ceaea); 2026-12-03 no change (57ceaea); 2026-12-04 no change (57ceaea); 2026-12-05 to 1b96184: Home+ (already watched), Native Jelly and Jellyfin-Multiuser added, no new launcher apps; 2026-12-06 to b7192b6: TikWok TV and Afterglow added, no new launcher apps",
     "techgenius1/tvOS-Launcher": "2.3.0 (Android, images to webp) reviewed 2026-11-30",
     "ViieeS/mytvlauncher": "v1.3.0 reviewed 2026-12-01",
     "lasharor/cleanyourtv-WebOS": "v1.6.34 (Live TV) reviewed 2026-12-01; v1.6.35 (boot guard, fast start on mount, issue 302 AirPlay report) reviewed 2026-12-03",
     "anned20/ember": "v0.10.1 reviewed 2026-12-01",
-    "Seagey/couch-tv": "0.13.21-0.13.24 reviewed 2026-12-03; 0.13.25-0.13.30 reviewed 2026-12-04",
-    "Mokto/tvlauncher": "0.7.0 (film player clock) reviewed 2026-12-04"
+    "Seagey/couch-tv": "0.13.21-0.13.24 reviewed 2026-12-03; 0.13.25-0.13.30 reviewed 2026-12-04; 0.13.31-0.13.33 and PRs #385-#391 reviewed 2026-12-06",
+    "Mokto/tvlauncher": "0.7.0 (film player clock) reviewed 2026-12-04",
+    "SUMITH9803/lg-tv-deck": "v1.0.1 reviewed 2026-12-06"
   },
   "items": [
     "https://github.com/Commanderx-code/webos-launcher",
@@ -436,7 +444,23 @@
     "https://github.com/TesseraShell/TesseraHome",
     "https://github.com/astelmach20/tv-home",
     "https://github.com/ArtinAbiri/lg-luma-builds",
-    "https://github.com/nakomis/naktv"
+    "https://github.com/nakomis/naktv",
+    "https://github.com/arios601/lg-webos-home-button",
+    "https://github.com/COValhalla/glasshouse-dock-launcher",
+    "https://github.com/Guidatronics/clarity-webos",
+    "https://github.com/Kurrokin/aurora-tv-os",
+    "https://github.com/Zedan2552000/webos-clean-tv-launcher",
+    "https://github.com/lg-home-slideshow/lg-webos-tv-home",
+    "https://github.com/ibrahim2100/smart-tv-mods",
+    "https://github.com/Scoty/Splendid/commit/c682288",
+    "https://github.com/Scoty/Splendid/commit/14814da",
+    "https://github.com/Scoty/Splendid/commit/c921353",
+    "https://github.com/Scoty/Splendid/commit/ac81c25",
+    "https://github.com/Seagey/couch-tv/commit/f39c409",
+    "https://github.com/Mokto/tvlauncher/commit/0e2ec3f",
+    "https://github.com/SUMITH9803/lg-tv-deck/commit/9fcb47e",
+    "https://repo.webosbrew.org/apps/io.github.haydengriffin.afterglow/",
+    "https://github.com/EZQ-ER/TikWok-TV"
   ],
-  "note_unreachable": "Lycaennaa/MidnightUIPatcher could not be reached 2026-11-30 to 2026-12-05 (removed or private); OdinKubus/Leva unreachable 2026-12-05"
+  "note_unreachable": "Lycaennaa/MidnightUIPatcher could not be reached 2026-11-30 to 2026-12-06 (removed or private); OdinKubus/Leva unreachable 2026-12-05 to 2026-12-06"
 }
