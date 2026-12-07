@@ -6826,3 +6826,199 @@ fn watchlist_genres_switch_on_and_off_in_the_row_chooser() {
             .contains(&"watchlist.genre.western".to_string())
     );
 }
+
+fn texts(state: &State) -> Vec<String> {
+    scene(state)
+        .draw
+        .into_iter()
+        .filter_map(|draw| match draw {
+            crate::renderer::Draw::Text(value, ..) => Some(value),
+            _ => None,
+        })
+        .collect()
+}
+
+fn notice(state: &State) -> String {
+    state
+        .notice
+        .as_ref()
+        .map(|(text, _)| text.clone())
+        .unwrap_or_default()
+}
+
+/// PlxNative 0.10.0 and Nuvio Native 0.1.2 installed; their feeds offer 0.10.1 and 0.1.2.
+fn with_app_updates() -> State {
+    use crate::app_updates::{Response, Updates, preview_apps};
+    let mut state = ready();
+    let mut inventory = demo_inventory();
+    preview_apps(&mut inventory);
+    state.set_inventory(inventory, None);
+    state.app_updates = Updates::new(true);
+    assert!(state.app_update_check_due(std::time::Instant::now()));
+    state.app_updates.start_check();
+    state.app_update_response(Response::Checked(vec![
+        ("com.beb.plxnative".into(), Ok("0.10.1".into())),
+        ("com.nuvionative.app".into(), Ok("0.1.2".into())),
+    ]));
+    state
+}
+
+#[test]
+fn inventory_keeps_plausible_app_versions() {
+    let apps = normalize_apps(&json!([
+        {"id":"com.beb.plxnative","title":"PlxNative","version":"0.10.0"},
+        {"id":"com.nuvionative.app","title":"Nuvio Native","version":"0.1.2; rm -rf /"},
+        {"id":"netflix","title":"Netflix"}
+    ]))
+    .unwrap();
+    let version = |id: &str| {
+        apps.iter()
+            .find(|app| app.id == id)
+            .unwrap()
+            .version
+            .clone()
+    };
+    assert_eq!(version("com.beb.plxnative"), "0.10.0");
+    assert_eq!(version("com.nuvionative.app"), "");
+    assert_eq!(version("netflix"), "");
+}
+
+#[test]
+fn app_updates_show_only_for_installed_apps_and_badge_an_offer() {
+    use crate::state::{APP_UPDATES_ROW, SYSTEM_SECTION};
+    let mut plain = ready();
+    plain.app_updates = crate::app_updates::Updates::new(true);
+    assert!(!plain.app_update_check_due(std::time::Instant::now()));
+    plain.open(2);
+    plain.section = SYSTEM_SECTION;
+    assert!(
+        !controls(&plain)
+            .iter()
+            .any(|control| control.target == Target::Setting(APP_UPDATES_ROW))
+    );
+    assert!(!plain.updates_badge());
+
+    let mut state = with_app_updates();
+    assert_eq!(notice(&state), "PlxNative 0.10.1 is available");
+    assert_eq!(state.app_updates_available(), 1);
+    assert!(state.updates_badge());
+    let dot = |state: &State| {
+        scene(state).draw.iter().any(|draw| {
+            matches!(draw, crate::renderer::Draw::Shape(_, _, _, color)
+                if *color == [1., 106. / 255., 85. / 255., 1.])
+        })
+    };
+    assert!(dot(&state), "the gear on Home carries the dot");
+    state.open(2);
+    state.section = SYSTEM_SECTION;
+    state.panel_started = None;
+    assert!(texts(&state).contains(&"1 available".to_owned()));
+    state.focus = Target::CheckUpdates;
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(APP_UPDATES_ROW));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(4));
+    // The groups below keep their spacing with the new row on top.
+    let system = controls(&state);
+    let rect = |target: Target| system.iter().find(|c| c.target == target).unwrap().rect;
+    let gap = |above: crate::state::Rect, below: crate::state::Rect| below.y - above.y - above.h;
+    assert!(
+        gap(
+            rect(Target::Setting(APP_UPDATES_ROW)),
+            rect(Target::Setting(4))
+        ) > gap(rect(Target::Setting(4)), rect(Target::Setting(2)))
+    );
+    assert!(
+        gap(rect(Target::Setting(7)), rect(Target::Setting(3)))
+            > gap(rect(Target::Setting(3)), rect(Target::Setting(9)))
+    );
+}
+
+#[test]
+fn app_updates_install_only_an_offered_version_and_report_each_step() {
+    use crate::app_updates::{Phase, Response};
+    use crate::state::{APP_UPDATES_ROW, SYSTEM_SECTION, Subpage};
+    let mut state = with_app_updates();
+    state.open(2);
+    state.section = SYSTEM_SECTION;
+    state.focus = Target::Setting(APP_UPDATES_ROW);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(Subpage::AppUpdates));
+    assert_eq!(state.focus, Target::AppUpdate(0));
+    state.panel_started = None;
+    let page = texts(&state);
+    for line in [
+        "PlxNative",
+        "Install 0.10.1",
+        "Current: 0.10.0 · Latest: 0.10.1",
+        "Nuvio Native",
+        "Current version: 0.1.2 · Up to date",
+        "Check again",
+    ] {
+        assert!(page.contains(&line.to_owned()), "{line}: {page:?}");
+    }
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::AppUpdate(1));
+    assert!(state.activate().is_empty(), "nothing newer to install");
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::CheckAppUpdates);
+    state.focus = Target::AppUpdate(0);
+    let install = vec![Effect::AppUpdateInstall(
+        "com.beb.plxnative".into(),
+        "0.10.1".into(),
+    )];
+    assert_eq!(state.activate(), install);
+    assert!(state.activate().is_empty(), "one install at a time");
+    state.focus = Target::CheckAppUpdates;
+    state.activate();
+    assert!(
+        !state.app_updates.check_requested,
+        "no check during an install"
+    );
+    assert!(!state.app_update_response(Response::Phase(
+        "com.beb.plxnative".into(),
+        Phase::Verifying
+    )));
+    assert!(texts(&state).contains(&"Verifying…".to_owned()));
+    assert!(!state.app_update_response(Response::Phase(
+        "com.beb.plxnative".into(),
+        Phase::Failed("Invalid file checksum".into())
+    )));
+    assert_eq!(notice(&state), "PlxNative was not updated");
+    assert_eq!(state.installed_version("com.beb.plxnative"), Some("0.10.0"));
+    let page = texts(&state);
+    assert!(page.contains(&"Invalid file checksum".to_owned()));
+    assert!(page.contains(&"Try again".to_owned()));
+    state.focus = Target::AppUpdate(0);
+    assert_eq!(state.activate(), install, "a failed install can be retried");
+    assert!(state.app_update_response(Response::Phase(
+        "com.beb.plxnative".into(),
+        Phase::Updated("0.10.1".into())
+    )));
+    assert_eq!(notice(&state), "PlxNative was updated to 0.10.1");
+    assert_eq!(state.installed_version("com.beb.plxnative"), Some("0.10.1"));
+    assert!(!state.updates_badge());
+    assert!(texts(&state).contains(&"Updated to 0.10.1".to_owned()));
+    assert!(state.activate().is_empty());
+    state.back();
+    assert_eq!(state.subpage, None);
+    assert_eq!(state.focus, Target::Setting(APP_UPDATES_ROW));
+    assert!(texts(&state).contains(&"Up to date".to_owned()));
+}
+
+#[test]
+fn check_again_asks_for_a_fresh_check() {
+    use crate::state::{APP_UPDATES_ROW, SYSTEM_SECTION};
+    let mut state = with_app_updates();
+    let now = std::time::Instant::now();
+    assert!(!state.app_update_check_due(now), "checked moments ago");
+    state.open(2);
+    state.section = SYSTEM_SECTION;
+    state.focus = Target::Setting(APP_UPDATES_ROW);
+    state.activate();
+    state.focus = Target::CheckAppUpdates;
+    assert!(state.activate().is_empty());
+    assert!(state.app_update_check_due(now));
+    state.panel_started = None;
+    assert!(texts(&state).contains(&"Checking for updates…".to_owned()));
+}

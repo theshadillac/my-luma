@@ -1,4 +1,6 @@
 mod app_artwork;
+#[path = "app-updates.rs"]
+mod app_updates;
 // Used by the TV build's Home lifecycle; the host build compiles it for its tests.
 #[cfg(all(feature = "webos", target_os = "linux"))]
 #[cfg_attr(not(target_arch = "arm"), allow(dead_code))]
@@ -88,6 +90,8 @@ struct Options {
     weather_test_server: Option<String>,
     test_extra_apps: usize,
     test_update_version: Option<String>,
+    /// Desktop preview of app updates: the versions their feeds pretend to offer.
+    test_app_updates: Option<Vec<(String, String)>>,
 }
 
 impl Options {
@@ -142,6 +146,9 @@ impl Options {
                     "  --test-update-version VERSION  Preview an available update without HTTP; also LUMA_TEST_UPDATE_VERSION"
                 );
                 println!(
+                    "  --test-app-updates ID=VERSION,...  Preview app updates (PlxNative, Nuvio Native) without HTTP"
+                );
+                println!(
                     "\n  Press Back / Escape on Home, or hold for 600 ms, to open Recent apps.\n  --script recents,await-recents  Open the desktop recent-app preview."
                 );
                 std::process::exit(0);
@@ -169,6 +176,9 @@ impl Options {
                 "--diagnostics" => result.diagnostics = Some(value.into()),
                 "--weather-test-server" => result.weather_test_server = Some(value),
                 "--test-update-version" => result.test_update_version = Some(value),
+                "--test-app-updates" => {
+                    result.test_app_updates = Some(app_updates::parse_preview(&value)?)
+                }
                 "--test-extra-apps" => {
                     result.test_extra_apps = value
                         .parse::<usize>()
@@ -373,6 +383,7 @@ fn effects(
     wallpapers: &wallpapers::Service,
     webhook: &webhook::Service,
     updates: &update::Worker,
+    app_updates: &app_updates::Worker,
 ) -> bool {
     for effect in effects {
         match effect {
@@ -443,6 +454,9 @@ fn effects(
             }
             Effect::FireWebhook(tile) => webhook.send(tile),
             Effect::UpdateDownload(release) => updates.request(update::Request::Download(release)),
+            Effect::AppUpdateInstall(id, version) => {
+                app_updates.request(app_updates::Request::Install { id, version })
+            }
             Effect::Quit => return false,
             Effect::Uninstall(id) => platform.send(Request::Uninstall(id)),
             Effect::DeleteWallpaper(id) => {
@@ -911,6 +925,15 @@ fn run() -> Result<(), String> {
     );
     let webhook_service = webhook::Service::new();
     let update_service = update::Service::new(public_update_checks);
+    // App updates: live on the TV, previewed on request, and never from other desktop runs.
+    let app_update_mode = match (&options.test_app_updates, webos) {
+        (Some(versions), false) => app_updates::Mode::Preview(versions.clone()),
+        (None, true) if public_update_checks => app_updates::Mode::Live,
+        _ => app_updates::Mode::Off,
+    };
+    state.app_updates =
+        app_updates::Updates::new(!matches!(app_update_mode, app_updates::Mode::Off));
+    let app_updates = app_updates::Worker::new(app_update_mode);
     effects(
         vec![Effect::Refresh],
         &mut state,
@@ -920,6 +943,7 @@ fn run() -> Result<(), String> {
         &wallpaper_service,
         &webhook_service,
         &updates,
+        &app_updates,
     );
     platform.sync_splash(state.preferences.splash_background());
     startup_stage("preferences and workers");
@@ -1297,6 +1321,7 @@ fn run() -> Result<(), String> {
                         &wallpaper_service,
                         &webhook_service,
                         &updates,
+                        &app_updates,
                     );
                 }
                 wallpapers::Event::SuggestionAdded(id, result) => {
@@ -1331,6 +1356,7 @@ fn run() -> Result<(), String> {
                         &wallpaper_service,
                         &webhook_service,
                         &updates,
+                        &app_updates,
                     );
                 }
                 tile_editor::Event::Session(generation, result)
@@ -1424,6 +1450,7 @@ fn run() -> Result<(), String> {
                     &wallpaper_service,
                     &webhook_service,
                     &updates,
+                    &app_updates,
                 );
             }
         }
@@ -1460,6 +1487,29 @@ fn run() -> Result<(), String> {
         while let Ok(response) = updates.receiver.try_recv() {
             state.install_response(response);
         }
+        let mut app_updated = false;
+        while let Ok(response) = app_updates.receiver.try_recv() {
+            app_updated |= state.app_update_response(response);
+        }
+        // Read the inventory again so every view agrees on the new version (a preview's
+        // pretend inventory would only bring the old one back).
+        if app_updated && options.test_app_updates.is_none() {
+            effects(
+                vec![Effect::Refresh],
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &wallpaper_service,
+                &webhook_service,
+                &updates,
+                &app_updates,
+            );
+        }
+        if state.app_update_check_due(Instant::now()) {
+            state.app_updates.start_check();
+            app_updates.request(app_updates::Request::Check);
+        }
         if std::mem::take(&mut state.reset_icon_cache) {
             assets.artwork.reset_icon_cache();
             assets.artwork.prefetch(
@@ -1488,6 +1538,9 @@ fn run() -> Result<(), String> {
                         options.test_extra_apps,
                         state.preferences.language,
                     );
+                    if options.test_app_updates.is_some() {
+                        app_updates::preview_apps(&mut inventory);
+                    }
                     let complete = warning.is_none();
                     state.set_inventory(inventory, warning);
                     if complete {
@@ -1557,6 +1610,7 @@ fn run() -> Result<(), String> {
                                 &wallpaper_service,
                                 &webhook_service,
                                 &updates,
+                                &app_updates,
                             );
                         }
                     }
@@ -1572,6 +1626,7 @@ fn run() -> Result<(), String> {
                         &wallpaper_service,
                         &webhook_service,
                         &updates,
+                        &app_updates,
                     );
                 }
                 Response::Recent {
@@ -1604,6 +1659,7 @@ fn run() -> Result<(), String> {
                         &wallpaper_service,
                         &webhook_service,
                         &updates,
+                        &app_updates,
                     );
                 }
             }
@@ -2151,6 +2207,7 @@ fn run() -> Result<(), String> {
                 &wallpaper_service,
                 &webhook_service,
                 &updates,
+                &app_updates,
             );
             wallpaper_service
                 .set_active(running && wallpaper_upload_active(&state, webos, focused, visible));
@@ -2231,6 +2288,7 @@ fn run() -> Result<(), String> {
                 &wallpaper_service,
                 &webhook_service,
                 &updates,
+                &app_updates,
             );
         }
         let press_now = Instant::now();
@@ -2292,6 +2350,7 @@ fn run() -> Result<(), String> {
                     &wallpaper_service,
                     &webhook_service,
                     &updates,
+                    &app_updates,
                 );
             }
         }
@@ -2334,6 +2393,7 @@ fn run() -> Result<(), String> {
                 &wallpaper_service,
                 &webhook_service,
                 &updates,
+                &app_updates,
             );
         }
         let keyboard = state.text_input_active();
@@ -2551,6 +2611,11 @@ fn run() -> Result<(), String> {
         let state = serde_json::json!({ "page": state.page, "focus": state.focus, "query": state.query,
             "filter": state.filter, "preferences": state.preferences, "apps": state.apps().iter().map(|a| &a.id).collect::<Vec<_>>(),
             "update_status": state.update_status, "available_update": state.available_update,
+            "app_updates": state.watched_apps().into_iter().map(|index| {
+                let source = &app_updates::SOURCES[index];
+                serde_json::json!({ "id": source.id, "installed": state.installed_version(source.id),
+                    "offer": state.app_update_offer(index), "phase": format!("{:?}", state.app_updates.entries[index].phase) })
+            }).collect::<Vec<_>>(),
             "error": state.error, "scroll": state.scroll, "home_scroll": state.home_scroll, "subpage": state.subpage, "modal": state.overlay.is_some(), "weather": state.weather,
             "inventory": state.inventory.apps,
             "recents": state.recents.entries, "recents_pending": state.recents.pending, "recents_error": state.recents.error, "recents_visibility": state.recents.visibility,

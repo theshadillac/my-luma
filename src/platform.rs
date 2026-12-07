@@ -888,10 +888,93 @@ pub fn normalize_apps(raw: &Value) -> Result<Vec<App>, String> {
         }
         let mut app = App::new(id, &title(entry.get("title").and_then(Value::as_str), id));
         app.icon = Some(app_artwork::Source::new(id, entry));
+        app.version = app_version_of(entry).unwrap_or_default();
         apps.push(app);
     }
     apps.sort_by_key(|a| a.title.to_lowercase());
     Ok(apps)
+}
+
+/// An inventory entry's version, if it is a plausible version string.
+fn app_version_of(entry: &Value) -> Option<String> {
+    entry
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|version| {
+            !version.is_empty()
+                && version.len() <= 32
+                && version
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-+_".contains(&byte))
+        })
+        .map(str::to_owned)
+}
+
+/// The version the TV's app inventory reports for `id`, read fresh.
+pub fn app_version(id: &str) -> Result<Option<String>, String> {
+    let apps = inventory_read("luna://com.webos.applicationManager/listApps", "apps")?;
+    Ok(apps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(app_version_of))
+}
+
+/// Has Homebrew Channel download `release`, check its SHA-256 and install it, reporting each step
+/// to `phase`. Homebrew Channel refuses a package whose checksum differs, so it never installs.
+pub fn install_app(
+    release: &crate::update::Release,
+    timeout: std::time::Duration,
+    phase: &mut dyn FnMut(crate::app_updates::Phase),
+) -> Result<(), String> {
+    #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+    {
+        use crate::app_updates::Phase;
+        let mut last = None;
+        crate::luna::follow(
+            "luna://org.webosbrew.hbchannel.service/install",
+            &json!({"ipkUrl": release.url, "ipkHash": release.sha256, "subscribe": true}),
+            timeout,
+            |reply| {
+                if reply.get("finished").and_then(Value::as_bool) == Some(true) {
+                    return Some(Ok(()));
+                }
+                let status = reply
+                    .get("statusText")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let next = if let Some(percent) = reply.get("progress").and_then(Value::as_f64) {
+                    Some(Phase::Downloading(percent.clamp(0., 100.) as u8))
+                } else if status.starts_with("verif") {
+                    Some(Phase::Verifying)
+                } else if status.starts_with("install") {
+                    Some(Phase::Installing)
+                } else if status.starts_with("download") {
+                    Some(Phase::Downloading(0))
+                } else {
+                    None
+                };
+                if let Some(next) = next
+                    && last.as_ref() != Some(&next)
+                {
+                    last = Some(next.clone());
+                    phase(next);
+                }
+                None
+            },
+        )
+        .map_err(|error| {
+            eprintln!("Lume app install: {error}");
+            error
+        })
+    }
+    #[cfg(not(all(feature = "webos", target_os = "linux", target_arch = "arm")))]
+    {
+        let _ = (release, timeout, phase);
+        Err("Apps are only installed on the TV".into())
+    }
 }
 
 pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {

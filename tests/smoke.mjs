@@ -428,6 +428,29 @@ try {
   assert.ok(latestPreview.ui_text.includes('Check again'));
   assert.ok(latestPreview.ui_text.includes(`Current version: ${currentVersion} · Based on Luma`));
   assert.ok(!latestPreview.ui_text.some((label) => label.startsWith('Luma v')));
+  // App updates: a preview offers PlxNative 0.10.1 over 0.10.0; Nuvio Native is current.
+  const appUpdatesArgs = [
+    '--test-app-updates',
+    'com.beb.plxnative=0.10.1,com.nuvionative.app=0.1.2',
+  ];
+  const appUpdatesPage =
+    'wait,wait,wait,wait,wait,settings,down,down,down,down,down,down,down,down,right,down,enter';
+  const appUpdates = await scenario('app-updates', appUpdatesPage, appUpdatesArgs);
+  assert.equal(appUpdates.subpage, 'AppUpdates');
+  assert.deepEqual(appUpdates.focus, { AppUpdate: 0 });
+  assert.ok(appUpdates.ui_text.includes('Install 0.10.1'));
+  assert.ok(appUpdates.ui_text.includes('Current: 0.10.0 · Latest: 0.10.1'));
+  assert.ok(appUpdates.ui_text.includes('Current version: 0.1.2 · Up to date'));
+  const appUpdated = await scenario(
+    'app-updates-installed',
+    `${appUpdatesPage}${',wait'.repeat(20)},enter`,
+    appUpdatesArgs,
+    400,
+  );
+  assert.equal(appUpdated.app_updates[0].installed, '0.10.1');
+  assert.equal(appUpdated.app_updates[0].offer, null);
+  assert.ok(appUpdated.ui_text.includes('Updated to 0.10.1'));
+  assert.deepEqual(appUpdated.preferences, appUpdates.preferences);
   const textRenderingRow = 'settings,down,down,down,down,down,down,down,down,right,down,down,down';
   const textRenderingFocus = await scenario('text-rendering-focus', textRenderingRow);
   assert.deepEqual(textRenderingFocus.focus, { Setting: 7 });

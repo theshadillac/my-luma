@@ -102,7 +102,7 @@ pub mod discovery {
     }
 
     /// Shipping releases use strict three-part numeric versions, never lexical comparison.
-    pub(super) fn version(value: &str) -> Option<[u64; 3]> {
+    pub(crate) fn version(value: &str) -> Option<[u64; 3]> {
         if value.len() > 32 {
             return None;
         }

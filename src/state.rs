@@ -164,6 +164,8 @@ pub const SPOTLIGHT_LAYOUT_ROW: usize = 36;
 pub const SPOTLIGHT_NUVIO_ROW: usize = 43;
 /// App drawer row: the Watchlist tab's row chooser.
 pub const WATCHLIST_ROWS_ROW: usize = 44;
+/// System row: updates for the other homebrew apps Lume looks after.
+pub const APP_UPDATES_ROW: usize = 45;
 /// Home: background music, and (when on) when it plays, its level and how it shows.
 pub const MUSIC_ROW: usize = 37;
 pub const MUSIC_WHEN_ROW: usize = 38;
@@ -295,6 +297,9 @@ pub enum Target {
     InputInMenu,
     InstallUpdate,
     CheckUpdates,
+    /// System → App updates: one app's row (its `app_updates::SOURCES` index), and Check again.
+    AppUpdate(usize),
+    CheckAppUpdates,
     Recent(String),
     RecentEmpty,
     RecentRetry,
@@ -522,6 +527,8 @@ pub enum Subpage {
     MusicSource,
     /// Background → Options: gradient, rotation and the wallpaper look settings.
     WallpaperOptions,
+    /// System → App updates.
+    AppUpdates,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -576,6 +583,8 @@ pub enum Effect {
     Quit,
     Weather(weather::Command),
     UpdateDownload(String),
+    /// Install this offered version of this app (System → App updates).
+    AppUpdateInstall(String, String),
 }
 
 pub const KEYS: [&str; 40] = [
@@ -694,6 +703,8 @@ pub struct State {
     pub tile_editor: Option<Result<crate::companion::Session, String>>,
     /// Luma update (Settings → System), driven by the update worker.
     pub update: crate::update::InstallStatus,
+    /// Other homebrew apps' updates (System → App updates), driven by their worker.
+    pub app_updates: crate::app_updates::Updates,
     pub panel_started: Option<Instant>,
     pub weather: weather::Weather,
     pub keyboard_field: TextField,
@@ -787,6 +798,7 @@ impl State {
             wallpaper_upload: None,
             tile_editor: None,
             update: crate::update::InstallStatus::default(),
+            app_updates: crate::app_updates::Updates::default(),
             panel_started: None,
             weather: weather::Weather::default(),
             keyboard_field: TextField::Apps,
@@ -865,6 +877,110 @@ impl State {
             }
         }
         self.dirty = true;
+    }
+
+    /// The `app_updates::SOURCES` indexes of the watched apps that are installed.
+    pub fn watched_apps(&self) -> Vec<usize> {
+        (0..crate::app_updates::SOURCES.len())
+            .filter(|&index| {
+                let id = crate::app_updates::SOURCES[index].id;
+                self.inventory.apps.iter().any(|app| app.id == id)
+            })
+            .collect()
+    }
+
+    /// The installed version the TV reports for `id`, if known.
+    pub fn installed_version(&self, id: &str) -> Option<&str> {
+        self.inventory
+            .apps
+            .iter()
+            .find(|app| app.id == id)
+            .map(|app| app.version.as_str())
+            .filter(|version| !version.is_empty())
+    }
+
+    /// The newer version offered for this watched app, if any.
+    pub fn app_update_offer(&self, index: usize) -> Option<&str> {
+        let id = crate::app_updates::SOURCES.get(index)?.id;
+        self.app_updates.offer(index, self.installed_version(id))
+    }
+
+    pub fn app_updates_available(&self) -> usize {
+        self.watched_apps()
+            .into_iter()
+            .filter(|&index| self.app_update_offer(index).is_some())
+            .count()
+    }
+
+    /// The dot on Settings and System: Lume or an app it looks after can be updated.
+    pub fn updates_badge(&self) -> bool {
+        self.available_update.is_some() || self.app_updates_available() > 0
+    }
+
+    /// Whether an app update check should go out now.
+    pub fn app_update_check_due(&self, now: Instant) -> bool {
+        self.app_updates.due(now, !self.watched_apps().is_empty())
+    }
+
+    /// Takes the app update worker's news. Returns true when an app was updated, so the app
+    /// inventory (and its versions) should be read again.
+    pub fn app_update_response(&mut self, response: crate::app_updates::Response) -> bool {
+        use crate::app_updates::{Phase, Response, SOURCES};
+        let language = self.preferences.language;
+        self.dirty = true;
+        match response {
+            Response::Checked(results) => {
+                let installed: Vec<(String, String)> = self
+                    .inventory
+                    .apps
+                    .iter()
+                    .filter(|app| !app.version.is_empty())
+                    .map(|app| (app.id.clone(), app.version.clone()))
+                    .collect();
+                let fresh = self.app_updates.checked(
+                    results,
+                    |id| {
+                        installed
+                            .iter()
+                            .find(|(candidate, _)| candidate == id)
+                            .map(|(_, version)| version.clone())
+                    },
+                    Instant::now(),
+                );
+                if let Some((index, version)) = fresh.first() {
+                    self.notify(language.format(
+                        "appUpdateNotice",
+                        &[("app", SOURCES[*index].name), ("version", version)],
+                    ));
+                }
+                false
+            }
+            Response::Phase(id, phase) => {
+                let Some(index) = SOURCES.iter().position(|source| source.id == id) else {
+                    return false;
+                };
+                let name = SOURCES[index].name;
+                let updated = match &phase {
+                    Phase::Updated(version) => {
+                        // The installer confirmed it; the next inventory read agrees.
+                        if let Some(app) = self.inventory.apps.iter_mut().find(|app| app.id == id) {
+                            app.version = version.clone();
+                        }
+                        self.notify(
+                            language.format("appUpdated", &[("app", name), ("version", version)]),
+                        );
+                        true
+                    }
+                    Phase::Failed(_) => {
+                        self.notify(language.format("appUpdateFailed", &[("app", name)]));
+                        false
+                    }
+                    _ => false,
+                };
+                self.app_updates.entries[index].phase = phase;
+                updated
+            }
+        }
     }
 
     pub fn update_busy(&self) -> bool {
@@ -3472,6 +3588,7 @@ impl State {
             }
             Some(Subpage::Language) => Target::Setting(4),
             Some(Subpage::TextRendering) => Target::Setting(7),
+            Some(Subpage::AppUpdates) => Target::Setting(APP_UPDATES_ROW),
             Some(Subpage::Collections | Subpage::MoveCollection(_)) => {
                 self.subpage = None;
                 Target::WallpaperCollection
@@ -5086,6 +5203,26 @@ impl State {
                     return vec![Effect::UpdateDownload(version)];
                 }
             }
+            Target::AppUpdate(index) => {
+                let source = &crate::app_updates::SOURCES[index];
+                if !self.app_updates.busy()
+                    && let Some(version) = self.app_update_offer(index).map(str::to_owned)
+                {
+                    self.app_updates.entries[index].phase =
+                        crate::app_updates::Phase::Downloading(0);
+                    self.dirty = true;
+                    return vec![Effect::AppUpdateInstall(source.id.to_owned(), version)];
+                }
+            }
+            Target::CheckAppUpdates => {
+                if !self.app_updates.busy()
+                    && self.app_updates.status != crate::update::Status::Checking
+                {
+                    self.app_updates.check_requested = true;
+                    self.app_updates.status = crate::update::Status::Checking;
+                    self.dirty = true;
+                }
+            }
             Target::CheckUpdates => {
                 if !self.update_busy() {
                     self.update = crate::update::InstallStatus::Idle;
@@ -5327,6 +5464,18 @@ impl State {
                         return vec![];
                     }
                     5 => return vec![Effect::Quit],
+                    APP_UPDATES_ROW => {
+                        self.subpage = Some(Subpage::AppUpdates);
+                        self.focus = self
+                            .watched_apps()
+                            .first()
+                            .map_or(Target::CheckAppUpdates, |&index| Target::AppUpdate(index));
+                        self.scroll = 0.;
+                        if !self.preferences.reduced_motion {
+                            self.panel_started = Some(Instant::now());
+                        }
+                        return vec![];
+                    }
                     9 => {
                         self.reset_icon_cache = true;
                         return vec![];
@@ -5634,7 +5783,7 @@ impl State {
                             Unit::Celsius
                         }
                     }
-                    Some(Subpage::WallpaperOptions) => return vec![],
+                    Some(Subpage::WallpaperOptions | Subpage::AppUpdates) => return vec![],
                     Some(Subpage::MusicSource) => {
                         let Some((Some(source), _, _)) =
                             self.music_sources().into_iter().nth(index)

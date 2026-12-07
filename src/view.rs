@@ -4,12 +4,12 @@ use crate::{
     model::{App, BACKGROUNDS, CATEGORIES, ClockStyle, Input, InputMode},
     renderer::{Color, Draw, TextStyle, WHITE},
     state::{
-        AMBIENT_ROW, APP_SORTING_ROW, APPS_COLUMNS, AmbientSpot, BACK_RECENTS_ROW, Control,
-        DAY_NIGHT_ROW, DIM_OTHERS_ROW, DRAWER_TOOLBAR_ROW, GLASS_CLOCK_ROW, HOLIDAY_REMINDERS_ROW,
-        HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT, HOME_STRIP_RIGHT,
-        HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW, MORE_APPS_ROW,
-        MUSIC_ROW, Overlay, PIXEL_SHIFT_ROW, POWER_ON_ROW, Page, QUICK_PANEL_ROW, Rect,
-        SPOTLIGHT_FIRST_ROW, SPOTLIGHT_LAYOUT_ROW, SPOTLIGHT_ROW, SPOTLIGHT_ROWS_ROW,
+        AMBIENT_ROW, APP_SORTING_ROW, APP_UPDATES_ROW, APPS_COLUMNS, AmbientSpot, BACK_RECENTS_ROW,
+        Control, DAY_NIGHT_ROW, DIM_OTHERS_ROW, DRAWER_TOOLBAR_ROW, GLASS_CLOCK_ROW,
+        HOLIDAY_REMINDERS_ROW, HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT,
+        HOME_STRIP_RIGHT, HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW,
+        MORE_APPS_ROW, MUSIC_ROW, Overlay, PIXEL_SHIFT_ROW, POWER_ON_ROW, Page, QUICK_PANEL_ROW,
+        Rect, SPOTLIGHT_FIRST_ROW, SPOTLIGHT_LAYOUT_ROW, SPOTLIGHT_ROW, SPOTLIGHT_ROWS_ROW,
         SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target, TextField, UI_SOUND_LEVEL_ROW,
         UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW, WEATHER_EFFECTS_ROW,
         WIDGETS_SECTION,
@@ -927,6 +927,9 @@ fn header(
         ink(focused || hovered),
     );
     out.control(Target::Nav(2), gear, false);
+    if state.updates_badge() {
+        update_dot(out, (gear.x + gear.w - 18., gear.y + 6.));
+    }
     // TV settings and Inputs now live in the quick settings panel behind the gear.
     // Music display Note only: a note beside the gear, dim while paused; choosing it drops the
     // music controls down beneath it.
@@ -3728,6 +3731,139 @@ fn update_value(state: &State) -> String {
     }
 }
 
+/// System → App updates' value: what's waiting, or what's happening.
+fn app_updates_value(state: &State) -> Option<String> {
+    use crate::update::Status;
+    let language = state.preferences.language;
+    if let Some(entry) = state
+        .app_updates
+        .entries
+        .iter()
+        .find(|entry| entry.phase.busy())
+    {
+        return Some(app_update_phase(language, &entry.phase));
+    }
+    let count = state.app_updates_available();
+    if count > 0 {
+        return Some(language.format("appUpdatesCount", &[("count", &count.to_string())]));
+    }
+    match state.app_updates.status {
+        Status::Unchecked => None,
+        Status::Checking => Some(language.t("checkingUpdates").to_owned()),
+        Status::Checked => Some(language.t("appUpToDate").to_owned()),
+        Status::Failed => Some(language.t("updateCheckFailed").to_owned()),
+    }
+}
+
+fn app_update_phase(language: Language, phase: &crate::app_updates::Phase) -> String {
+    use crate::app_updates::Phase;
+    match phase {
+        Phase::Downloading(percent) => {
+            language.format("updateDownloading", &[("percent", &percent.to_string())])
+        }
+        Phase::Verifying => language.t("updateVerifying").to_owned(),
+        Phase::Installing => language.t("updateInstalling").to_owned(),
+        Phase::Updated(version) => language.format("appUpdatedTo", &[("version", version)]),
+        Phase::Failed(error) => error.clone(),
+        Phase::Idle => String::new(),
+    }
+}
+
+/// System → App updates: each installed app Lume looks after, Check again, and how it works.
+fn app_updates_settings(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::app_updates::{Phase, SOURCES};
+    use crate::update::Status;
+    let language = state.preferences.language;
+    let s = state.scroll;
+    let mut y = 164.8;
+    for index in state.watched_apps() {
+        let source = &SOURCES[index];
+        let entry = &state.app_updates.entries[index];
+        let installed = state.installed_version(source.id).unwrap_or("?");
+        let offer = state.app_update_offer(index);
+        let current = language.format("currentVersion", &[("current", installed)]);
+        let description = match (&entry.phase, offer) {
+            (Phase::Idle, Some(latest)) => language.format(
+                "updateVersions",
+                &[("current", installed), ("latest", latest)],
+            ),
+            (Phase::Idle, None) if entry.error.is_some() => {
+                format!("{current} · {}", language.t("updateCheckFailed"))
+            }
+            (Phase::Idle, None) if entry.latest.is_some() => {
+                format!("{current} · {}", language.t("appUpToDate"))
+            }
+            (Phase::Idle, None) => current,
+            (phase, _) => app_update_phase(language, phase),
+        };
+        // A failure's text comes from the TV or Homebrew Channel and can run long.
+        let description = ellipsize(assets, &description, text(15.2, 400, 0.), 1000.);
+        let value = match (&entry.phase, offer) {
+            (Phase::Failed(_), Some(_)) => Some(language.t("updateFailed").to_owned()),
+            (Phase::Idle, Some(latest)) => {
+                Some(language.format("installUpdate", &[("version", latest)]))
+            }
+            _ => None,
+        };
+        let icon = match &entry.phase {
+            Phase::Failed(_) => "alert",
+            phase if phase.busy() => "refresh",
+            Phase::Idle if offer.is_some() => "arrow",
+            _ => "check",
+        };
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target: Target::AppUpdate(index),
+                rect: Rect::new(640., y - s, 1120., 90.7),
+                title: source.name,
+                icon: Some(icon),
+                value: value.as_deref(),
+                description: Some(&description),
+                selected: false,
+                chevron: false,
+            },
+        );
+        y += 102.7;
+    }
+    y += 16.;
+    row(
+        out,
+        state,
+        assets,
+        Row {
+            target: Target::CheckAppUpdates,
+            rect: Rect::new(640., y - s, 1120., 72.),
+            title: language.t(if state.app_updates.status == Status::Checking {
+                "checkingUpdates"
+            } else {
+                "checkAgain"
+            }),
+            icon: Some("refresh"),
+            value: None,
+            description: None,
+            selected: false,
+            chevron: false,
+        },
+    );
+    out.text(
+        language.t("appUpdatesNote"),
+        Rect::new(664.2, y + 72. + 24. - s, 1072., 90.),
+        text(17.6, 400, 0.).leading(1.5),
+        c(0xeeeeee, 0.6),
+        false,
+    );
+}
+
+/// The dot that says an update is waiting (on the gear, and on System in the sidebar).
+fn update_dot(out: &mut Scene, at: (f32, f32)) {
+    let dot = Rect::new(at.0, at.1, 12., 12.);
+    out.shape(dot.inset(-2.5), 8.5, c(0x101520, 0.85));
+    out.shape(dot, 6., c(0xff6a55, 1.));
+}
+
 struct Row<'a> {
     target: Target,
     rect: Rect,
@@ -4234,6 +4370,7 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::Collections) => language.t("collections"),
                 Some(Subpage::MoveCollection(_)) => language.t("moveToCollection"),
                 Some(Subpage::Discover) => language.t("discover"),
+                Some(Subpage::AppUpdates) => language.t("appUpdates"),
                 _ => "",
             };
             let mut path = vec![label];
@@ -4282,6 +4419,10 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 color,
                 false,
             );
+            if index == SYSTEM_SECTION && state.updates_badge() {
+                let width = assets.width(label, text(20.8, 550, -0.02));
+                update_dot(out, (rect.x + 24.2 + width + 12., rect.y + 30.));
+            }
             if state.section == index {
                 out.icon(
                     assets,
@@ -4322,6 +4463,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 | Subpage::QuickPanel
                 | Subpage::Discover
                 | Subpage::SpotlightRows
+                | Subpage::AppUpdates
         ) {
             match subpage {
                 Subpage::Discover => discover_page(out, state, assets),
@@ -4335,6 +4477,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 Subpage::Clock => clock_settings(out, state, assets),
                 Subpage::QuickPanel => quick_panel_settings(out, state, assets),
                 Subpage::SpotlightRows => spotlight_rows_settings(out, state, assets),
+                Subpage::AppUpdates => app_updates_settings(out, state, assets),
                 _ => unreachable!(),
             }
             if let Some(opened) = state.panel_started {
@@ -4536,7 +4679,8 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
             | Subpage::Clock
             | Subpage::QuickPanel
             | Subpage::Discover
-            | Subpage::SpotlightRows => {
+            | Subpage::SpotlightRows
+            | Subpage::AppUpdates => {
                 unreachable!()
             }
             Subpage::Language => Language::ALL
@@ -5311,48 +5455,66 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     chevron: false,
                 },
             );
-            for (position, (index, title, icon, value, chevron)) in [
-                (
-                    4,
-                    language.t("language"),
-                    "language",
-                    Some(language.name()),
-                    true,
-                ),
-                (
-                    2,
-                    language.t("reducedMotion"),
-                    "motion",
-                    Some(if state.preferences.reduced_motion {
-                        language.t("stateOn")
-                    } else {
-                        language.t("stateOff")
-                    }),
-                    false,
-                ),
-                (
-                    7,
-                    language.t("textRendering"),
-                    "type",
-                    Some(language.t(state.preferences.text_rendering.label_key())),
-                    true,
-                ),
-                (
-                    3,
-                    language.t(if state.loading {
-                        "refreshNotice"
-                    } else {
-                        "refreshApps"
-                    }),
-                    "refresh",
-                    None,
-                    false,
-                ),
-                (9, language.t("resetIconCache"), "refresh", None, false),
-                (5, language.t("quitApp"), "power", None, false),
-            ]
-            .into_iter()
-            .enumerate()
+            // App updates leads the list when an app Lume looks after is installed.
+            let app_updates = (!state.watched_apps().is_empty()).then(|| app_updates_value(state));
+            let breaks: &[usize] = if app_updates.is_some() {
+                &[1, 4, 6]
+            } else {
+                &[3, 5]
+            };
+            for (position, (index, title, icon, value, chevron)) in app_updates
+                .as_ref()
+                .map(|value| {
+                    (
+                        APP_UPDATES_ROW,
+                        language.t("appUpdates"),
+                        "grid",
+                        value.as_deref(),
+                        true,
+                    )
+                })
+                .into_iter()
+                .chain([
+                    (
+                        4,
+                        language.t("language"),
+                        "language",
+                        Some(language.name()),
+                        true,
+                    ),
+                    (
+                        2,
+                        language.t("reducedMotion"),
+                        "motion",
+                        Some(if state.preferences.reduced_motion {
+                            language.t("stateOn")
+                        } else {
+                            language.t("stateOff")
+                        }),
+                        false,
+                    ),
+                    (
+                        7,
+                        language.t("textRendering"),
+                        "type",
+                        Some(language.t(state.preferences.text_rendering.label_key())),
+                        true,
+                    ),
+                    (
+                        3,
+                        language.t(if state.loading {
+                            "refreshNotice"
+                        } else {
+                            "refreshApps"
+                        }),
+                        "refresh",
+                        None,
+                        false,
+                    ),
+                    (9, language.t("resetIconCache"), "refresh", None, false),
+                    (5, language.t("quitApp"), "power", None, false),
+                ])
+                .enumerate()
             {
                 row(
                     out,
@@ -5364,8 +5526,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                             640.,
                             408.8
                                 + position as f32 * 84.
-                                + if position > 2 { 16. } else { 0. }
-                                + if position > 4 { 16. } else { 0. }
+                                + breaks.iter().filter(|&&at| position >= at).count() as f32 * 16.
                                 - s,
                             1120.,
                             72.,

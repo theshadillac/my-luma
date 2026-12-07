@@ -279,6 +279,76 @@ pub fn subscribe(
     subscribe_inner(name, uri, payload, timeout, on_message, None)
 }
 
+/// A subscribed call followed until it is done, on the calling thread and its own connection,
+/// which closes afterwards (an install's progress, say). Each reply goes to `on_message`, which
+/// returns `Some(result)` to stop. A reply with `returnValue: false` ends it with that error.
+/// Gives up after `timeout`.
+pub fn follow(
+    uri: &str,
+    payload: &Value,
+    timeout: Duration,
+    mut on_message: impl FnMut(&Value) -> Option<Result<(), String>>,
+) -> Result<(), String> {
+    let uri = CString::new(uri).map_err(|_| "Invalid Luna URI")?;
+    let payload = CString::new(payload.to_string()).map_err(|_| "Invalid Luna payload")?;
+    let connection = Connection::open()?;
+    let (sender, replies) = mpsc::channel::<Value>();
+    let sink: Sink = Box::new(move |value: Value| {
+        let _ = sender.send(value);
+    });
+    // Never freed: LS2 may still hold the callback if unregistering is refused.
+    let userdata = Box::into_raw(Box::new(sink));
+    let mut error = Error::new();
+    let mut token = 0;
+    // SAFETY: the strings outlive the call; the sink lives for the rest of the process.
+    if !unsafe {
+        LSCall(
+            connection.handle,
+            uri.as_ptr(),
+            payload.as_ptr(),
+            deliver,
+            userdata.cast(),
+            &mut token,
+            &mut error,
+        )
+    } {
+        return Err(error.describe("call submission"));
+    }
+    let deadline = Instant::now() + timeout;
+    let outcome = loop {
+        if Instant::now() >= deadline {
+            break Err("The TV service timed out".to_string());
+        }
+        // SAFETY: only this thread drives this connection's private context.
+        unsafe { g_main_context_iteration(connection.context, 0) };
+        let mut done = None;
+        for value in replies.try_iter() {
+            if value.get("returnValue").and_then(Value::as_bool) == Some(false) {
+                let text = value
+                    .get("errorText")
+                    .and_then(Value::as_str)
+                    .unwrap_or("The TV refused the request");
+                done = Some(Err(text.chars().take(240).collect()));
+                break;
+            }
+            if let Some(result) = on_message(&value) {
+                done = Some(result);
+                break;
+            }
+        }
+        if let Some(result) = done {
+            break result;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let mut cancel_error = Error::new();
+    // SAFETY: handle and token belong to this live call; the connection closes on drop.
+    if !unsafe { LSCallCancel(connection.handle, token, &mut cancel_error) } {
+        eprintln!("{}", cancel_error.describe("subscription cancellation"));
+    }
+    outcome
+}
+
 /// Like `subscribe`, but `on_message` may answer a message with a call (URI and payload) that
 /// goes out on the subscription's own connection, so the service sees the answer come from
 /// the client that subscribed (tvpower's screen saver requests). The service's reply to the

@@ -40,6 +40,9 @@ pub struct App {
     /// The interface icon a shortcut tile shows; empty for real apps.
     #[serde(skip)]
     pub mark: &'static str,
+    /// The installed version the TV reports; empty when unknown.
+    #[serde(skip)]
+    pub version: String,
 }
 
 impl App {
@@ -52,6 +55,7 @@ impl App {
                 category: "Utilities".into(),
                 icon: None,
                 mark: TILE_ICONS[0].0,
+                version: String::new(),
             };
         }
         let identity = format!("{id} {title}").to_lowercase();
@@ -76,6 +80,7 @@ impl App {
             category: category.into(),
             icon: None,
             mark: "",
+            version: String::new(),
         }
     }
 }
