@@ -161,6 +161,17 @@ impl Updates {
         self.entries.iter().any(|entry| entry.phase.busy())
     }
 
+    /// A check or an install is still to come back (scripted previews wait for it).
+    pub fn waiting(&self) -> bool {
+        self.enabled
+            && (self.check_requested
+                || matches!(
+                    self.status,
+                    crate::update::Status::Unchecked | crate::update::Status::Checking
+                )
+                || self.busy())
+    }
+
     /// Whether a check should go out now: asked for, or due, with something installed to check.
     pub fn due(&self, now: Instant, watched: bool) -> bool {
         self.enabled
@@ -359,7 +370,7 @@ impl Worker {
                             }
                         }
                         (Mode::Preview(versions), Request::Check) => {
-                            thread::sleep(Duration::from_millis(300));
+                            thread::sleep(Duration::from_millis(200));
                             let results = SOURCES
                                 .iter()
                                 .map(|source| {
@@ -379,11 +390,11 @@ impl Worker {
                             for percent in [0, 20, 40, 60, 80, 100] {
                                 let _ = responses
                                     .send(Response::Phase(id.clone(), Phase::Downloading(percent)));
-                                thread::sleep(Duration::from_millis(250));
+                                thread::sleep(Duration::from_millis(120));
                             }
                             for phase in [Phase::Verifying, Phase::Installing] {
                                 let _ = responses.send(Response::Phase(id.clone(), phase));
-                                thread::sleep(Duration::from_millis(600));
+                                thread::sleep(Duration::from_millis(300));
                             }
                             if responses
                                 .send(Response::Phase(id, Phase::Updated(version)))

@@ -543,6 +543,7 @@ fn script(
         "await-recents" => vec![],
         "await-upload" => vec![],
         "await-tile-editor" => vec![],
+        "await-app-updates" => vec![],
         _ => return Err(format!("Unknown scripted action: {action}")),
     })
 }
@@ -2332,6 +2333,7 @@ fn run() -> Result<(), String> {
                     || (action == "await-tile-editor"
                         && matches!(state.overlay, Some(Overlay::TileEditor))
                         && state.tile_editor.is_none())
+                    || (action == "await-app-updates" && state.app_updates.waiting())
             })
             && let Some(action) = options.script.pop_front()
         {

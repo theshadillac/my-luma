@@ -434,7 +434,7 @@ try {
     'com.beb.plxnative=0.10.1,com.nuvionative.app=0.1.2',
   ];
   const appUpdatesPage =
-    'wait,wait,wait,wait,wait,settings,down,down,down,down,down,down,down,down,right,down,enter';
+    'settings,down,down,down,down,down,down,down,down,right,down,enter,await-app-updates';
   const appUpdates = await scenario('app-updates', appUpdatesPage, appUpdatesArgs);
   assert.equal(appUpdates.subpage, 'AppUpdates');
   assert.deepEqual(appUpdates.focus, { AppUpdate: 0 });
@@ -443,9 +443,9 @@ try {
   assert.ok(appUpdates.ui_text.includes('Current version: 0.1.2 · Up to date'));
   const appUpdated = await scenario(
     'app-updates-installed',
-    `${appUpdatesPage}${',wait'.repeat(20)},enter`,
+    `${appUpdatesPage},enter,await-app-updates`,
     appUpdatesArgs,
-    400,
+    900,
   );
   assert.equal(appUpdated.app_updates[0].installed, '0.10.1');
   assert.equal(appUpdated.app_updates[0].offer, null);
