@@ -753,7 +753,7 @@ impl Client {
                 && let Ok(bytes) = self.poster(server.as_deref(), token.as_deref(), path)
                 && is_image(&bytes)
             {
-                let _ = std::fs::write(&file, bytes);
+                let _ = crate::picture_cache::write(&file, &bytes);
             }
             if file.exists() {
                 item.poster = Some(file.clone());
@@ -845,7 +845,7 @@ impl Client {
         if asked > 0
             && let Ok(bytes) = serde_json::to_vec(&known)
         {
-            let _ = std::fs::write(cache, bytes);
+            let _ = crate::picture_cache::write(cache, &bytes);
         }
         let _ = std::fs::create_dir_all(logos);
         let mut changed = false;
@@ -887,7 +887,7 @@ impl Client {
             && let Some(url) = entry["logo"].as_str()
             && let Ok(bytes) = self.download(url)
         {
-            let _ = std::fs::write(&file, bytes);
+            let _ = crate::picture_cache::write(&file, &bytes);
         }
         Some(Offer {
             platform: platform.to_owned(),
@@ -967,7 +967,7 @@ impl Client {
         {
             let server = self.server.clone();
             if let Ok(bytes) = self.backdrop(server.as_deref(), token.as_deref(), path) {
-                let _ = std::fs::write(&file, bytes);
+                let _ = crate::picture_cache::write(&file, &bytes);
                 prune_newest(art_dir, 60);
             }
         }

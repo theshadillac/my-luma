@@ -624,8 +624,18 @@ fn preferences_round_trip_and_corrupt_data_is_not_silently_overwritten() {
     assert_eq!(loaded.favorites, Some(vec![]));
     assert_eq!(loaded.background, "forest");
     assert_eq!(loaded.input_modes["com.webos.app.hdmi1"], InputMode::Off);
+    // A damaged file no longer stops Lume; it starts from the defaults and keeps the file.
     std::fs::write(&path, "broken").unwrap();
-    assert!(storage::load(&path).is_err());
+    assert_eq!(
+        storage::load(&path).unwrap().background,
+        Preferences::default().background
+    );
+    let copies = storage::list_copies(&path);
+    assert_eq!(
+        storage::read_copy(&path, &copies[0].0).unwrap(),
+        b"broken",
+        "kept before anything is saved over it"
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -7021,4 +7031,68 @@ fn check_again_asks_for_a_fresh_check() {
     assert!(state.app_update_check_due(now));
     state.panel_started = None;
     assert!(texts(&state).contains(&"Checking for updates…".to_owned()));
+}
+
+#[test]
+fn settings_with_values_this_version_cannot_read_keep_the_rest() {
+    use crate::model::{DateFormat, GradientStrength, InputMode, PowerOn};
+    let file = json!({
+        "background": "forest",
+        "show_seconds": true,
+        "date_format": "iso_week",
+        "gradient_strength": "extreme",
+        "power_on": "ambient",
+        "favorites": ["netflix", 7, "plex"],
+        "input_modes": {"com.webos.app.hdmi1": "Off", "com.webos.app.hdmi2": "Hologram"},
+        "music_level": "loud",
+        "a_newer_setting": {"kept": true}
+    });
+    let (preferences, whole) = crate::storage::parse(file.to_string().as_bytes());
+    assert!(!whole);
+    assert_eq!(preferences.background, "forest");
+    assert!(preferences.show_seconds);
+    assert_eq!(preferences.power_on, PowerOn::Ambient);
+    assert_eq!(preferences.date_format, DateFormat::default());
+    assert_eq!(preferences.gradient_strength, GradientStrength::default());
+    assert_eq!(preferences.music_level, 0.5);
+    assert_eq!(
+        preferences.favorites,
+        Some(vec!["netflix".to_owned(), "plex".to_owned()])
+    );
+    assert_eq!(
+        preferences.input_modes.into_iter().collect::<Vec<_>>(),
+        vec![("com.webos.app.hdmi1".to_owned(), InputMode::Off)]
+    );
+    let (_, whole) =
+        crate::storage::parse(json!({"a_newer_setting": [1, 2]}).to_string().as_bytes());
+    assert!(whole, "settings this version doesn't know alone read fine");
+}
+
+#[test]
+fn a_damaged_settings_file_starts_lume_and_is_kept() {
+    let directory = std::env::temp_dir().join(format!("lume-damaged-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("settings.json");
+    std::fs::write(&path, b"{\"background\": \"forest\", \"show_sec").unwrap();
+    let preferences = crate::storage::load(&path).unwrap();
+    assert_eq!(
+        preferences.background,
+        crate::model::Preferences::default().background
+    );
+    let copies = crate::storage::list_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].0.ends_with("-unreadable.json"), "{copies:?}");
+    assert_eq!(
+        crate::storage::read_copy(&path, &copies[0].0).unwrap(),
+        b"{\"background\": \"forest\", \"show_sec"
+    );
+    std::fs::write(&path, b"{\"background\": \"forest\"}").unwrap();
+    assert_eq!(crate::storage::load(&path).unwrap().background, "forest");
+    assert_eq!(
+        crate::storage::list_copies(&path).len(),
+        1,
+        "a good file isn't copied"
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
 }

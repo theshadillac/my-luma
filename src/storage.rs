@@ -152,13 +152,7 @@ fn tv_path_in(mut candidates: [PathBuf; 3], legacy: &Path, user: u32) -> Result<
             // browser storage or another app ID's preferences.
             match fs::read(legacy) {
                 Ok(bytes) => {
-                    let mut preferences: Preferences =
-                        serde_json::from_slice(&bytes).map_err(|e| {
-                            format!(
-                                "Existing preferences {} could not be read: {e}",
-                                legacy.display()
-                            )
-                        })?;
+                    let (mut preferences, _) = parse(&bytes);
                     preferences.sanitize();
                     save(&path, &preferences)?;
                     eprintln!(
@@ -196,14 +190,91 @@ fn tv_path_in(mut candidates: [PathBuf; 3], legacy: &Path, user: u32) -> Result<
 pub fn load(path: &Path) -> Result<Preferences, String> {
     match fs::read(path) {
         Ok(bytes) => {
-            let mut preferences: Preferences = serde_json::from_slice(&bytes)
-                .map_err(|e| format!("Preferences could not be read: {e}"))?;
+            let (mut preferences, whole) = parse(&bytes);
+            if !whole {
+                // Keep the file as it was before anything is saved over it.
+                if let Err(error) = keep_copy(path, "unreadable") {
+                    eprintln!("Luma settings: {error}");
+                }
+            }
             preferences.sanitize();
             Ok(preferences)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(e) => Err(format!("Preferences could not be read: {e}")),
     }
+}
+
+/// Reads settings, and whether they read whole. A value this version can't read (a choice a
+/// newer version added, say, read after going back to an older one) falls back to its default
+/// on its own; a list or table keeps the entries that read; a damaged file starts from the
+/// defaults. Lume always starts. Settings this version doesn't know are left out, as before
+/// (retired settings must not linger); `load` keeps a copy of any file not read whole.
+pub fn parse(bytes: &[u8]) -> (Preferences, bool) {
+    use serde_json::{Map, Value};
+    let error = match serde_json::from_slice::<Preferences>(bytes) {
+        Ok(preferences) => return (preferences, true),
+        Err(error) => error,
+    };
+    eprintln!("Luma settings could not be read whole ({error}); keeping what can be read");
+    let Ok(Value::Object(file)) = serde_json::from_slice::<Value>(bytes) else {
+        eprintln!("Luma settings: the file is damaged; starting from the defaults");
+        return (Preferences::default(), false);
+    };
+    let defaults = match serde_json::to_value(Preferences::default()) {
+        Ok(Value::Object(defaults)) => defaults,
+        _ => Map::new(),
+    };
+    let reads = |key: &str, value: Value| {
+        let mut one = Map::new();
+        one.insert(key.to_owned(), value);
+        serde_json::from_value::<Preferences>(Value::Object(one)).is_ok()
+    };
+    let mut kept = Map::new();
+    for (key, value) in file {
+        if reads(&key, value.clone()) {
+            kept.insert(key, value);
+            continue;
+        }
+        // Only lists and tables keyed by id (empty by default, or left out while empty) lose
+        // single entries; a record such as the weather place is all or nothing.
+        let table = defaults
+            .get(&key)
+            .is_none_or(|default| default.as_object().is_some_and(Map::is_empty));
+        let entries = match &value {
+            Value::Array(items) => Some(Value::Array(
+                items
+                    .iter()
+                    .filter(|item| reads(&key, Value::Array(vec![(*item).clone()])))
+                    .cloned()
+                    .collect(),
+            )),
+            Value::Object(entries) if table => Some(Value::Object(
+                entries
+                    .iter()
+                    .filter(|(name, entry)| {
+                        let mut one = Map::new();
+                        one.insert((*name).clone(), (*entry).clone());
+                        reads(&key, Value::Object(one))
+                    })
+                    .map(|(name, entry)| (name.clone(), entry.clone()))
+                    .collect(),
+            )),
+            _ => None,
+        };
+        match entries {
+            Some(entries) if reads(&key, entries.clone()) => {
+                eprintln!("Luma settings: {key}: kept the entries that could be read");
+                kept.insert(key, entries);
+            }
+            _ => eprintln!("Luma settings: {key}: could not be read; using the default"),
+        }
+    }
+    let preferences = serde_json::from_value(Value::Object(kept)).unwrap_or_else(|error| {
+        eprintln!("Luma settings: {error}; starting from the defaults");
+        Preferences::default()
+    });
+    (preferences, false)
 }
 
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {

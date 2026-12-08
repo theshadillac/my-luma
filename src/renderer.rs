@@ -342,6 +342,9 @@ pub struct Renderer {
     glyphs: HashMap<(char, u16), Glyph>,
     text_runs: HashMap<TextKey, TextRun>,
     textures: HashMap<String, Option<Texture>>,
+    /// Downloaded pictures that failed to decode and were deleted, and when: they are tried
+    /// again a little later, once a refresh may have fetched them anew.
+    refetching: HashMap<String, Instant>,
     vectors: HashMap<String, Option<vector::Mesh>>,
     artwork_variants: HashMap<String, String>,
     vertices: Vec<f32>,
@@ -469,6 +472,7 @@ impl Renderer {
             glyphs: HashMap::new(),
             text_runs: HashMap::new(),
             textures: HashMap::new(),
+            refetching: HashMap::new(),
             vectors: HashMap::new(),
             artwork_variants: HashMap::new(),
             vertices: Vec::with_capacity(65536),
@@ -1035,27 +1039,48 @@ impl Renderer {
         }
         let frame = self.frame;
         let started = Instant::now();
+        if let Some(since) = self.refetching.get(&path) {
+            if since.elapsed() < std::time::Duration::from_secs(30) {
+                self.stats.missing_images += 1;
+                return;
+            }
+            self.refetching.remove(&path);
+        }
         let loaded = !self.textures.contains_key(&path);
-        let entry = self
-            .textures
-            .entry(path.clone())
+        if loaded {
             // By what the file holds, not its name: Plex sends some posters as PNG.
-            .or_insert_with(|| {
-                match image::ImageReader::open(&path)
-                    .and_then(|reader| reader.with_guessed_format())
-                    .map_err(image::ImageError::IoError)
-                    .and_then(|reader| reader.decode())
-                {
-                    Ok(image) => {
-                        let image = image.into_rgba8();
-                        Some(texture(image.width(), image.height(), image.as_raw()))
-                    }
-                    Err(error) => {
-                        eprintln!("Artwork {path}: {error}");
-                        None
-                    }
+            let decoded = match image::ImageReader::open(&path)
+                .and_then(|reader| reader.with_guessed_format())
+                .map_err(image::ImageError::IoError)
+                .and_then(|reader| reader.decode())
+            {
+                Ok(image) => {
+                    let image = image.into_rgba8();
+                    Some(texture(image.width(), image.height(), image.as_raw()))
                 }
-            });
+                // A deleted download that no refresh has fetched yet is expected; say nothing.
+                Err(image::ImageError::IoError(error))
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && crate::picture_cache::refetchable(Path::new(&path)) =>
+                {
+                    None
+                }
+                Err(error) => {
+                    eprintln!("Artwork {path}: {error}");
+                    None
+                }
+            };
+            if decoded.is_none() && crate::picture_cache::refetchable(Path::new(&path)) {
+                // A broken download would otherwise stay broken: delete it so the next
+                // refresh fetches it again, and look again in a while.
+                let _ = std::fs::remove_file(&path);
+                self.refetching.insert(path, Instant::now());
+                self.stats.missing_images += 1;
+                return;
+            }
+            self.textures.insert(path.clone(), decoded);
+        }
+        let entry = self.textures.get_mut(&path).expect("decoded above");
         if loaded {
             self.stats.image_load_ms += started.elapsed().as_secs_f64() * 1000.;
         }

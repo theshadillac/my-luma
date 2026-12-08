@@ -1482,7 +1482,7 @@ fn suggest(
             let thumbnail = previews.join(format!("{}.jpg", photo.id));
             if !thumbnail.exists() {
                 let bytes = unsplash.thumbnail(&photo).ok()?;
-                fs::write(&thumbnail, bytes).ok()?;
+                crate::picture_cache::write(&thumbnail, &bytes).ok()?;
             }
             Some(Suggestion { photo, thumbnail })
         })
