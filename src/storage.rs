@@ -454,15 +454,21 @@ mod tests {
     }
 
     #[test]
-    fn existing_corrupt_app_preferences_are_not_replaced_with_defaults() {
+    fn existing_corrupt_app_preferences_are_kept_before_lume_starts_from_defaults() {
         let fixture = Fixture::new();
         let candidates = fixture.candidates();
         fs::create_dir(candidates[1].parent().unwrap()).unwrap();
         fs::write(&candidates[1], "broken").unwrap();
         let selected = tv_path_in(candidates.clone(), &fixture.legacy(), 0).unwrap();
         assert_eq!(selected, candidates[1]);
-        assert!(load(&selected).is_err());
+        // Lume starts (B183), the file itself is left alone, and a copy is kept first.
+        assert_eq!(
+            load(&selected).unwrap().background,
+            Preferences::default().background
+        );
         assert_eq!(fs::read_to_string(&selected).unwrap(), "broken");
+        let copies = list_copies(&selected);
+        assert_eq!(read_copy(&selected, &copies[0].0).unwrap(), b"broken");
     }
 
     #[test]
