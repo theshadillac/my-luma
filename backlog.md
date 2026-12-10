@@ -57,6 +57,7 @@ New finds rated 1 or 2, waiting for Stephen to keep (moves into a table below) o
 | # | Priority | Type | Risk | Name | Description | Example | Added | Status |
 |---|---|---|---|---|---|---|---|---|
 | B191 | 2 | Feature | Low | Rename app tiles | Hold OK on an app tile (favourites row or drawer) for Rename; an empty name puts back the app's own. Lume already keeps custom names for inputs, so this extends that map to apps and includes it in settings backup. Changing icons left out (2026-11-24: no icon pipeline rework). | [link](https://github.com/Seagey/couch-tv/commit/0c151cc) | 2026-12-09 | New |
+| B193 | 2 | Stability | Low | Upstream: arrow and OK keys survive a missing keycode | When the TV keymap sends an arrow or OK press with no keycode, Lume's input decoder fills in the standard navigation key from the scancode, so the press is not lost; only those six keys, and nonzero keycodes are left alone. Lume already has the same sdl_events.rs decoder this patches (the webOS extension keys fix). Take only this part of #429, not the wheel changes (B194). | [link](https://github.com/ecklf/lg-luma/commit/bf21016) | 2026-12-10 | New |
 
 ## 1. Features
 
