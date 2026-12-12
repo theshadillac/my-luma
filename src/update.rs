@@ -2,7 +2,7 @@ pub mod discovery {
     use serde::{Deserialize, Serialize};
     use std::{io::Read, sync::mpsc, thread, time::Duration};
 
-    const FEED: &str = "https://github.com/ecklf/lg-luma/releases/latest/download/repo.json";
+    const FEED: &str = "https://github.com/theshadillac/my-luma/releases/latest/download/repo.json";
     const LIMIT: usize = 256 * 1024;
 
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -102,7 +102,7 @@ pub mod discovery {
     }
 
     /// Shipping releases use strict three-part numeric versions, never lexical comparison.
-    pub(super) fn version(value: &str) -> Option<[u64; 3]> {
+    pub(crate) fn version(value: &str) -> Option<[u64; 3]> {
         if value.len() > 32 {
             return None;
         }
@@ -129,11 +129,11 @@ pub mod discovery {
         let mut matching = feed
             .packages
             .into_iter()
-            .filter(|package| package.id == "com.ecklf.luma");
+            .filter(|package| package.id == "com.theshadillac.lume");
         let package = matching
             .next()
             .ok_or("Luma is missing from the release feed")?;
-        if matching.next().is_some() || package.manifest.id != "com.ecklf.luma" {
+        if matching.next().is_some() || package.manifest.id != "com.theshadillac.lume" {
             return Err("Ambiguous Luma release metadata".into());
         }
         let latest = version(&package.manifest.version).ok_or("Invalid release version")?;
@@ -170,7 +170,7 @@ pub mod discovery {
             }
         }
         fn feed(value: &str) -> Vec<u8> {
-            serde_json::to_vec(&serde_json::json!({"packages":[{"id":"com.ecklf.luma","manifest":{"id":"com.ecklf.luma","version":value}}]})).unwrap()
+            serde_json::to_vec(&serde_json::json!({"packages":[{"id":"com.theshadillac.lume","manifest":{"id":"com.theshadillac.lume","version":value}}]})).unwrap()
         }
         #[test]
         fn compares_numeric_versions_and_never_offers_equal_or_older_releases() {
@@ -202,7 +202,7 @@ pub mod discovery {
                 assert!(newer_version(&feed(value), "2.13.0").is_err());
             }
             assert!(newer_version(br#"{"packages":[]}"#, "2.13.0").is_err());
-            assert!(newer_version(br#"{"packages":[{"id":"com.ecklf.luma","manifest":{"id":"other","version":"9.0.0"}}]}"#, "2.13.0").is_err());
+            assert!(newer_version(br#"{"packages":[{"id":"com.theshadillac.lume","manifest":{"id":"other","version":"9.0.0"}}]}"#, "2.13.0").is_err());
             assert!(newer_version(b"not json", "2.13.0").is_err());
             let package: serde_json::Value = serde_json::from_slice(&feed("9.0.0")).unwrap();
             let entry = &package["packages"][0];
@@ -271,10 +271,10 @@ use std::{
     time::Instant,
 };
 
-pub const FEED: &str = "https://github.com/ecklf/lg-luma/releases/latest/download/repo.json";
+pub const FEED: &str = "https://github.com/theshadillac/my-luma/releases/latest/download/repo.json";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// Only IPKs from this project's own release assets are installed.
-const RELEASES: &str = "https://github.com/ecklf/lg-luma/releases/download/";
+const RELEASES: &str = "https://github.com/theshadillac/my-luma/releases/download/";
 /// A fresh directory per attempt; never truncate a predictable path in shared /tmp.
 fn download_directory() -> Result<(String, PathBuf), String> {
     use ring::rand::SecureRandom;
@@ -305,6 +305,26 @@ fn terminal(result: &InstallResult) -> Option<Result<(), String>> {
         "failed" => Some(Err(result.message.clone())),
         _ => None,
     }
+}
+
+/// Where Luma remembers the last failed attempt it reported, next to its preferences.
+pub fn reported_path(preferences: &Path) -> PathBuf {
+    preferences.with_extension("update-reported")
+}
+
+/// `result.json` keeps a failed attempt until the next update replaces it, and a later Home
+/// reapply or manual reinstall does not clear it. Report each failed attempt once instead of on
+/// every launch. If the marker cannot be written, the failure is reported again as before.
+fn first_report(attempt: &str, reported: &Path) -> bool {
+    if fs::read_to_string(reported).is_ok_and(|seen| seen.trim() == attempt) {
+        return false;
+    }
+    remember(attempt, reported);
+    true
+}
+
+fn remember(attempt: &str, reported: &Path) {
+    let _ = fs::write(reported, attempt);
 }
 
 fn wait_for_install(attempt: &str) -> Result<(), String> {
@@ -355,12 +375,12 @@ pub fn parse_feed(feed: &Value) -> Result<Release, String> {
         .as_array()
         .ok_or("The release feed has no packages")?
         .iter()
-        .filter(|package| package["id"] == "com.ecklf.luma");
+        .filter(|package| package["id"] == "com.theshadillac.lume");
     let manifest = packages
         .next()
         .map(|package| &package["manifest"])
         .ok_or("The release feed has no Luma package")?;
-    if packages.next().is_some() || manifest["id"] != "com.ecklf.luma" {
+    if packages.next().is_some() || manifest["id"] != "com.theshadillac.lume" {
         return Err("Ambiguous Luma release metadata".into());
     }
     let text = |key: &str| manifest[key].as_str().unwrap_or_default().to_owned();
@@ -491,7 +511,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(enabled: bool, reported: PathBuf) -> Self {
         let (requests, incoming) = mpsc::channel::<Request>();
         let (responses, receiver) = mpsc::channel();
         thread::Builder::new()
@@ -506,13 +526,18 @@ impl Worker {
                             match crate::platform::update_result_for(None) {
                                 Ok(Some(result)) => {
                                     if let Some(done) = terminal(&result) {
-                                        if done.is_ok() {
+                                        if done.is_ok() || !first_report(&result.attempt, &reported)
+                                        {
                                             continue;
                                         }
                                         Response::Finished(done)
                                     } else {
                                         let _ = responses.send(Response::Installing(String::new()));
-                                        Response::Finished(wait_for_install(&result.attempt))
+                                        let done = wait_for_install(&result.attempt);
+                                        if done.is_err() {
+                                            remember(&result.attempt, &reported);
+                                        }
+                                        Response::Finished(done)
                                     }
                                 }
                                 _ => continue,
@@ -545,6 +570,10 @@ impl Worker {
                                 let _ =
                                     responses.send(Response::Installing(release.version.clone()));
                                 let done = wait_for_install(&attempt);
+                                if done.is_err() {
+                                    // Shown now; the next launch must not repeat it.
+                                    remember(&attempt, &reported);
+                                }
                                 // The root helper has its own verified copy. On timeout leave
                                 // the source intact in case a delayed handoff is still reading it.
                                 if done.as_ref().err().is_none_or(|e| !e.contains("in time")) {
@@ -580,13 +609,12 @@ mod tests {
     use serde_json::json;
 
     fn feed(version: &str, url: &str, sha: &str, size: u64) -> Value {
-        json!({"packages": [{"id": "com.ecklf.luma", "manifest": {
-            "id": "com.ecklf.luma", "version": version, "ipkUrl": url, "ipkHash": {"sha256": sha}, "ipkSize": size
+        json!({"packages": [{"id": "com.theshadillac.lume", "manifest": {
+            "id": "com.theshadillac.lume", "version": version, "ipkUrl": url, "ipkHash": {"sha256": sha}, "ipkSize": size
         }}]})
     }
 
-    const URL: &str =
-        "https://github.com/ecklf/lg-luma/releases/download/v9.0.0/com.ecklf.luma_9.0.0_arm.ipk";
+    const URL: &str = "https://github.com/theshadillac/my-luma/releases/download/v9.0.0/com.theshadillac.lume_9.0.0_arm.ipk";
 
     #[test]
     fn attempt_paths_are_private_unique_and_results_are_terminal_only_when_finished() {
@@ -619,6 +647,32 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_attempt_is_reported_once() {
+        let (_, directory) = download_directory().unwrap();
+        let reported = reported_path(&directory.join("preferences.json"));
+        let first = "a".repeat(32);
+        let second = "b".repeat(32);
+        assert!(first_report(&first, &reported));
+        assert!(!first_report(&first, &reported));
+        assert!(!first_report(&first, &reported));
+        assert!(first_report(&second, &reported));
+        assert!(!first_report(&second, &reported));
+        // An attempt already shown while Luma was running is not shown again on relaunch.
+        let third = "c".repeat(32);
+        remember(&third, &reported);
+        assert!(!first_report(&third, &reported));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn an_unwritable_marker_keeps_reporting() {
+        let reported = Path::new("/nonexistent-luma-dir/preferences.update-reported");
+        let attempt = "d".repeat(32);
+        assert!(first_report(&attempt, reported));
+        assert!(first_report(&attempt, reported));
+    }
+
+    #[test]
     fn versions_compare_numerically() {
         assert!(newer("2.8.4", "2.8.10"));
         assert!(newer("2.8.4", "3.0.0"));
@@ -632,7 +686,10 @@ mod tests {
 
     #[test]
     fn disabled_installer_rejects_downloads_without_network_or_platform_calls() {
-        let worker = Worker::new(false);
+        let worker = Worker::new(
+            false,
+            std::env::temp_dir().join("luma-update-reported-unused"),
+        );
         assert!(worker.receiver.try_recv().is_err());
         worker.request(Request::Download("99.0.0".into()));
         assert!(matches!(
@@ -663,13 +720,13 @@ mod tests {
         for bad in [
             feed(
                 "9.0.0",
-                "https://example.com/com.ecklf.luma_9.0.0_arm.ipk",
+                "https://example.com/com.theshadillac.lume_9.0.0_arm.ipk",
                 &sha,
                 1000,
             ),
             feed(
                 "9.0.0",
-                "https://github.com/ecklf/lg-luma/releases/download/../x_arm.ipk",
+                "https://github.com/theshadillac/my-luma/releases/download/../x_arm.ipk",
                 &sha,
                 1000,
             ),

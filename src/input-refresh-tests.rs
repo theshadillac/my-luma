@@ -73,7 +73,7 @@ fn signal_never_overrides_the_official_cable_state_or_auto_visibility() {
         let mut preferences = Preferences::default();
         assert_eq!(preferences.input_visible(&input), cable == Some(true));
         for language in Language::ALL {
-            assert_eq!(input_status(&input, false, language), language.t(key));
+            assert_eq!(input_status(&input, &input.port, language), language.t(key));
         }
         preferences
             .input_modes

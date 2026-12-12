@@ -274,7 +274,134 @@ pub fn subscribe(
     uri: &str,
     payload: &Value,
     timeout: Duration,
+    on_message: impl FnMut(Value) + Send + 'static,
+) -> Result<(), String> {
+    subscribe_inner(name, uri, payload, timeout, on_message, None)
+}
+
+/// A subscribed call followed until it is done, on the calling thread and its own connection,
+/// which closes afterwards (an install's progress, say). Each reply goes to `on_message`, which
+/// returns `Some(result)` to stop. A reply with `returnValue: false` ends it with that error.
+/// Gives up after `timeout`.
+pub fn follow(
+    uri: &str,
+    payload: &Value,
+    timeout: Duration,
+    mut on_message: impl FnMut(&Value) -> Option<Result<(), String>>,
+) -> Result<(), String> {
+    let uri = CString::new(uri).map_err(|_| "Invalid Luna URI")?;
+    let payload = CString::new(payload.to_string()).map_err(|_| "Invalid Luna payload")?;
+    let connection = Connection::open()?;
+    let (sender, replies) = mpsc::channel::<Value>();
+    let sink: Sink = Box::new(move |value: Value| {
+        let _ = sender.send(value);
+    });
+    // Never freed: LS2 may still hold the callback if unregistering is refused.
+    let userdata = Box::into_raw(Box::new(sink));
+    let mut error = Error::new();
+    let mut token = 0;
+    // SAFETY: the strings outlive the call; the sink lives for the rest of the process.
+    if !unsafe {
+        LSCall(
+            connection.handle,
+            uri.as_ptr(),
+            payload.as_ptr(),
+            deliver,
+            userdata.cast(),
+            &mut token,
+            &mut error,
+        )
+    } {
+        return Err(error.describe("call submission"));
+    }
+    let deadline = Instant::now() + timeout;
+    let outcome = loop {
+        if Instant::now() >= deadline {
+            break Err("The TV service timed out".to_string());
+        }
+        // SAFETY: only this thread drives this connection's private context.
+        unsafe { g_main_context_iteration(connection.context, 0) };
+        let mut done = None;
+        for value in replies.try_iter() {
+            if value.get("returnValue").and_then(Value::as_bool) == Some(false) {
+                let text = value
+                    .get("errorText")
+                    .and_then(Value::as_str)
+                    .unwrap_or("The TV refused the request");
+                done = Some(Err(text.chars().take(240).collect()));
+                break;
+            }
+            if let Some(result) = on_message(&value) {
+                done = Some(result);
+                break;
+            }
+        }
+        if let Some(result) = done {
+            break result;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let mut cancel_error = Error::new();
+    // SAFETY: handle and token belong to this live call; the connection closes on drop.
+    if !unsafe { LSCallCancel(connection.handle, token, &mut cancel_error) } {
+        eprintln!("{}", cancel_error.describe("subscription cancellation"));
+    }
+    outcome
+}
+
+/// Like `subscribe`, but `on_message` may answer a message with a call (URI and payload) that
+/// goes out on the subscription's own connection, so the service sees the answer come from
+/// the client that subscribed (tvpower's screen saver requests). The service's reply to the
+/// answer is logged.
+pub fn subscribe_answering(
+    name: Option<&str>,
+    uri: &str,
+    payload: &Value,
+    timeout: Duration,
+    mut on_message: impl FnMut(Value) -> Option<(String, Value)> + Send + 'static,
+) -> Result<(), String> {
+    let (outbox, answers) = mpsc::channel::<(String, Value)>();
+    subscribe_inner(
+        name,
+        uri,
+        payload,
+        timeout,
+        move |value| {
+            if let Some(answer) = on_message(value) {
+                let _ = outbox.send(answer);
+            }
+        },
+        Some(answers),
+    )
+}
+
+extern "C" fn log_answer(
+    _handle: *mut c_void,
+    message: *mut c_void,
+    _userdata: *mut c_void,
+) -> bool {
+    if message.is_null() {
+        return true;
+    }
+    // SAFETY: LS2 passes a live message for the duration of this callback.
+    unsafe {
+        let payload = LSMessageGetPayload(message);
+        if !payload.is_null() {
+            let size = libc::strnlen(payload, 400);
+            let bytes = std::slice::from_raw_parts(payload.cast::<u8>(), size);
+            eprintln!("Luna answer replied: {}", String::from_utf8_lossy(bytes));
+        }
+    }
+    true
+}
+
+fn subscribe_inner(
+    name: Option<&str>,
+    uri: &str,
+    payload: &Value,
+    timeout: Duration,
     mut on_message: impl FnMut(Value) + Send + 'static,
+    answers: Option<mpsc::Receiver<(String, Value)>>,
 ) -> Result<(), String> {
     let name = name
         .map(CString::new)
@@ -328,6 +455,30 @@ pub fn subscribe(
             loop {
                 // SAFETY: this thread alone drives the connection's private context.
                 unsafe { g_main_context_iteration(connection.context, 1) };
+                // Answers the handler asked for go out on this same connection.
+                for (uri, payload) in answers.iter().flat_map(|answers| answers.try_iter()) {
+                    let (Ok(uri), Ok(payload)) =
+                        (CString::new(uri), CString::new(payload.to_string()))
+                    else {
+                        continue;
+                    };
+                    let mut error = Error::new();
+                    let mut token = 0;
+                    // SAFETY: the strings outlive the call; the reply callback needs no data.
+                    if !unsafe {
+                        LSCallOneReply(
+                            connection.handle,
+                            uri.as_ptr(),
+                            payload.as_ptr(),
+                            log_answer,
+                            ptr::null_mut(),
+                            &mut token,
+                            &mut error,
+                        )
+                    } {
+                        eprintln!("Luna answer: {}", error.describe("call submission"));
+                    }
+                }
             }
         })
         .map_err(|error| error.to_string())?;
