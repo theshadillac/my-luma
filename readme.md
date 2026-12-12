@@ -128,7 +128,7 @@ https://github.com/ecklf/lg-luma/releases/latest/download/repo.json
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.theshadillac.lume_1.20.1_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.theshadillac.lume_1.21.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -276,6 +276,11 @@ using label detection), **HDMI**, **USB**, **Apple TV**, **Computer**, **Console
 An explicit icon choice is saved separately for each input and persists across restarts.
 Choose **Automatic** to clear that input's override and restore label-based icon detection.
 
+While a device plays through an input, **Automatic** follows it: the input takes the name the
+device tags its picture with (for example **PS5** through an AV receiver) and that device's icon,
+and returns to the port name when the device turns off or goes into rest mode. A custom name or an
+explicit icon choice still wins.
+
 ### Recent app switching
 
 Press **Back** on Home, or hold **Back** for 0.6 seconds from any page, to open Recent apps.
@@ -316,7 +321,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.theshadillac.lume_1.20.1_arm.ipk
+dist/com.theshadillac.lume_1.21.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

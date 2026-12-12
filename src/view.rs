@@ -1,7 +1,7 @@
 //! Screen geometry and styling mirror the web UI's 1920×1080 / 16px-rem layout.
 use crate::{
     i18n::Language,
-    model::{App, BACKGROUNDS, CATEGORIES, ClockStyle, Input, InputMode},
+    model::{App, BACKGROUNDS, CATEGORIES, ClockStyle, Input, InputMode, detected_input_icon},
     renderer::{Color, Draw, TextStyle, WHITE},
     state::{
         AMBIENT_ROW, APP_SORTING_ROW, APP_UPDATES_ROW, APPS_COLUMNS, AmbientSpot, BACK_RECENTS_ROW,
@@ -1200,14 +1200,11 @@ fn inputs_menu(out: &mut Scene, state: &State, assets: &Assets, button: Option<R
         let input = state.inventory.inputs.iter().find(|input| &input.id == id);
         let (icon, title, detail) = match input {
             Some(input) => (
-                format!(
-                    "input-{}",
-                    input_icon(input, state.preferences.input_name(input))
-                ),
+                format!("input-{}", state.preferences.input_icon_shown(input)),
                 state.preferences.input_title(input).to_owned(),
                 Some(input_status(
                     input,
-                    state.preferences.input_name(input).is_some(),
+                    state.preferences.input_title(input),
                     language,
                 )),
             ),
@@ -2832,11 +2829,7 @@ fn home_content(out: &mut Scene, state: &State, assets: &Assets) {
             c(0xd6d6d6, 0.24),
             c(0xa0a0a0, 0.10),
         ));
-        let name = state.preferences.input_name(input);
-        let icon = state
-            .preferences
-            .input_icon(&input.id)
-            .unwrap_or_else(|| input_icon(input, name));
+        let icon = state.preferences.input_icon_shown(input);
         let size = if icon == "apple-tv" { 41.6 } else { 35.2 };
         out.icon(
             assets,
@@ -2863,7 +2856,7 @@ fn home_content(out: &mut Scene, state: &State, assets: &Assets) {
                 WHITE,
             ),
             (
-                input_status(input, name.is_some(), language),
+                input_status(input, state.preferences.input_title(input), language),
                 text(16.8, 400, 0.).leading(1.5),
                 14.,
                 57.4,
@@ -5565,10 +5558,7 @@ fn inputs_settings(out: &mut Scene, state: &State, assets: &Assets) {
                 title: state.preferences.input_title(input),
                 icon: Some(&format!(
                     "input-{}",
-                    state
-                        .preferences
-                        .input_icon(&input.id)
-                        .unwrap_or_else(|| input_icon(input, state.preferences.input_name(input)))
+                    state.preferences.input_icon_shown(input)
                 )),
                 value: Some(language.t(match mode {
                     InputMode::On => "stateOn",
@@ -5577,7 +5567,7 @@ fn inputs_settings(out: &mut Scene, state: &State, assets: &Assets) {
                 })),
                 description: Some(&input_status(
                     input,
-                    state.preferences.input_name(input).is_some(),
+                    state.preferences.input_title(input),
                     language,
                 )),
                 selected: false,
@@ -5959,7 +5949,7 @@ fn input_name_rows(out: &mut Scene, state: &State, assets: &Assets, id: &str, y:
                 .inputs
                 .iter()
                 .find(|input| input.id == id)
-                .map(|input| input_icon(input, state.preferences.input_name(input)))
+                .map(|input| detected_input_icon(input, state.preferences.input_name(input)))
         })
         .unwrap_or("hdmi");
     row(
@@ -6096,56 +6086,6 @@ fn shorten(text: &str) -> String {
     }
 }
 
-/// A custom name such as "PS5" can choose the icon; otherwise the TV's label.
-fn input_icon(input: &Input, custom: Option<&str>) -> &'static str {
-    custom
-        .map(device_icon)
-        .filter(|icon| *icon != "hdmi")
-        .unwrap_or_else(|| device_icon(&input.title))
-}
-
-fn device_icon(name: &str) -> &'static str {
-    // TV labels can append a device category, e.g. "PS5 Game Console".
-    // Match short aliases as words so unrelated names do not acquire branding.
-    let playstation_alias = name.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
-        ["ps1", "ps2", "ps3", "ps4", "ps5"]
-            .iter()
-            .any(|alias| word.eq_ignore_ascii_case(alias))
-    });
-    let name = name.to_lowercase().replace(' ', "");
-    if playstation_alias
-        || name.contains("playstation")
-        || ["ps1", "ps2", "ps3", "ps4", "ps5"].contains(&name.as_str())
-    {
-        "playstation"
-    } else if name.contains("appletv") {
-        "apple-tv"
-    } else if name.contains("usb") {
-        "usb"
-    } else if name.contains("switch2") {
-        "switch2"
-    } else if name.contains("switch") {
-        "switch"
-    } else if name.contains("shield") {
-        "shield"
-    } else if name.contains("xbox") {
-        "xbox"
-    } else if name.contains("console") {
-        "console"
-    } else if ["pc", "computer", "laptop"]
-        .iter()
-        .any(|part| name.contains(part))
-    {
-        "computer"
-    } else if ["stream", "fire", "roku"]
-        .iter()
-        .any(|part| name.contains(part))
-    {
-        "streamer"
-    } else {
-        "hdmi"
-    }
-}
 /// Status dot colour: green connected, amber when a connected input reports no signal,
 /// gray when nothing is plugged in or the TV doesn't say (from upstream 3.2.1).
 fn input_status_color(input: &Input) -> u32 {
@@ -6156,14 +6096,14 @@ fn input_status_color(input: &Input) -> u32 {
     }
 }
 
-/// Detail under an input title: the TV's own label (when connected and not just
-/// the port), the port when a custom name replaces it, then the status.
-pub fn input_status(input: &Input, renamed: bool, language: Language) -> String {
+/// Detail under an input's `title`: the TV's own label (when connected, and neither
+/// the port nor the title), the port when the title replaces it, then the status.
+pub fn input_status(input: &Input, title: &str, language: Language) -> String {
     let mut parts = vec![];
-    if input.connected == Some(true) && input.title != input.port {
+    if input.connected == Some(true) && input.title != input.port && input.title != title {
         parts.push(input.title.as_str());
     }
-    if renamed {
+    if title != input.port {
         parts.push(input.port.as_str());
     }
     parts.push(match input.connected {
@@ -6885,6 +6825,7 @@ fn discover_page(out: &mut Scene, state: &State, assets: &Assets) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::device_icon;
     use crate::model::{Input, InputMode, Preferences, demo_inventory};
 
     #[test]
@@ -6900,6 +6841,7 @@ mod tests {
             port: "HDMI 4".into(),
             connected: None,
             signal: None,
+            device: None,
         });
         state.set_inventory(inventory, None);
         state
@@ -6980,11 +6922,17 @@ mod tests {
 
         let mut input = demo_inventory().inputs.remove(0);
         input.title = "PS5 Game Console".into();
-        assert_eq!(input_icon(&input, None), "playstation");
-        assert_eq!(input_icon(&input, Some("Living room")), "playstation");
+        assert_eq!(detected_input_icon(&input, None), "playstation");
+        assert_eq!(
+            detected_input_icon(&input, Some("Living room")),
+            "playstation"
+        );
         input.title = "Game Console".into();
-        assert_eq!(input_icon(&input, Some("PS5 Game Console")), "playstation");
-        assert_eq!(input_icon(&input, Some("Xbox")), "xbox");
+        assert_eq!(
+            detected_input_icon(&input, Some("PS5 Game Console")),
+            "playstation"
+        );
+        assert_eq!(detected_input_icon(&input, Some("Xbox")), "xbox");
     }
 
     #[test]

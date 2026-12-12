@@ -592,6 +592,7 @@ fn auto_input_visibility_requires_a_positive_connection_report() {
         port: "HDMI 1".into(),
         connected: None,
         signal: None,
+        device: None,
     };
     assert!(!preferences.input_visible(&input));
     input.connected = Some(true);
@@ -2186,10 +2187,11 @@ fn custom_input_names_keep_the_label_port_and_status_as_detail() {
         port: "HDMI 2".into(),
         connected: Some(true),
         signal: None,
+        device: None,
     };
     let language = preferences.language;
     let status = |preferences: &Preferences| {
-        view::input_status(&input, preferences.input_name(&input).is_some(), language)
+        view::input_status(&input, preferences.input_title(&input), language)
     };
     assert_eq!(preferences.input_title(&input), "HDMI 2");
     assert_eq!(status(&preferences), "AVR-X1800H · Connected");
@@ -2201,10 +2203,10 @@ fn custom_input_names_keep_the_label_port_and_status_as_detail() {
         ..input.clone()
     };
     assert_eq!(
-        view::input_status(&plain, true, language),
+        view::input_status(&plain, "DENON", language),
         "HDMI 2 · Connected"
     );
-    assert_eq!(view::input_status(&plain, false, language), "Connected");
+    assert_eq!(view::input_status(&plain, "HDMI 2", language), "Connected");
 }
 
 #[test]
@@ -3166,11 +3168,7 @@ fn clock_date_and_home_input_descriptions_use_larger_text() {
             )));
         }
         let input = &state.inventory.inputs[0];
-        let description = view::input_status(
-            input,
-            state.preferences.input_name(input).is_some(),
-            language,
-        );
+        let description = view::input_status(input, state.preferences.input_title(input), language);
         assert!(rendered.draw.iter().any(|draw| matches!(draw,
             Draw::Text(text, rect, style, ..) if text == &description && style.size == 16.8 && rect.h == 25.2
         )));

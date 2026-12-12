@@ -3,7 +3,7 @@
 //! process trying to impersonate its application identity.
 use crate::{
     app_artwork,
-    model::{App, Input, Inventory, demo_inventory, valid_app_id},
+    model::{App, Input, Inventory, demo_inventory, device_icon, valid_app_id},
 };
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::mpsc, thread};
@@ -1027,9 +1027,76 @@ pub fn normalize_inputs(raw: &Value) -> Result<Vec<Input>, String> {
                 .get("hdmiPlugIn")
                 .and_then(Value::as_bool)
                 .or_else(|| entry.get("connected").and_then(Value::as_bool)),
+            device: live_device(entry),
         });
     }
     Ok(inputs)
+}
+
+/// The source showing on an input right now, by the product name its picture is tagged
+/// with (the HDMI SPD frame: "PS5" while the receiver on HDMI 2 passes the console through).
+/// Only while there is a picture. When HDMI-CEC lists that device behind the port, it must
+/// also say the device is on, because the TV can keep the last tag after the device stops.
+fn live_device(entry: &Value) -> Option<String> {
+    if entry.get("hdmiSignalExist").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let name: String = entry
+        .get("spdProductDescription")
+        .and_then(Value::as_str)?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(32)
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let power: Vec<bool> = entry
+        .get("subList")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|cec| {
+            cec.get("osdName")
+                .and_then(Value::as_str)
+                .is_some_and(|osd| same_device(name, osd))
+        })
+        // A CEC entry without a power state does not overrule the picture.
+        .map(|cec| {
+            cec.get("cecPower")
+                .and_then(Value::as_str)
+                .is_none_or(|power| power.eq_ignore_ascii_case("on"))
+        })
+        .collect();
+    (power.is_empty() || power.contains(&true)).then(|| name.into())
+}
+
+/// Whether an SPD product name ("PS5") and a CEC name ("PlayStation 5") are one device:
+/// the same branded icon, or one name contained in the other.
+fn same_device(spd: &str, osd: &str) -> bool {
+    let brand = device_icon(spd);
+    if [
+        "playstation",
+        "xbox",
+        "switch",
+        "switch2",
+        "shield",
+        "apple-tv",
+    ]
+    .contains(&brand)
+        && device_icon(osd) == brand
+    {
+        return true;
+    }
+    let squash = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (spd, osd) = (squash(spd), squash(osd));
+    spd.len() >= 3 && osd.len() >= 3 && (spd.contains(&osd) || osd.contains(&spd))
 }
 
 #[cfg(test)]

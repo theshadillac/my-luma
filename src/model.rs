@@ -93,6 +93,10 @@ pub struct Input {
     pub connected: Option<bool>,
     /// Optional signal information; never overrides the cable state or Auto visibility.
     pub signal: Option<bool>,
+    /// The source showing on this input right now, by the name its picture is tagged with
+    /// ("PS5" behind a receiver). Only while it is on; see `platform::live_device`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1067,9 +1071,18 @@ impl Preferences {
         self.input_names.get(&input.id).map(String::as_str)
     }
 
-    /// The custom name if one is saved, otherwise the port ("HDMI 2").
+    /// The custom name if one is saved, otherwise the device showing on it right now
+    /// ("PS5"), otherwise the port ("HDMI 2").
     pub fn input_title<'a>(&'a self, input: &'a Input) -> &'a str {
-        self.input_name(input).unwrap_or(&input.port)
+        self.input_name(input)
+            .or(input.device.as_deref())
+            .unwrap_or(&input.port)
+    }
+
+    /// The chosen icon, otherwise the one detected from the name, device and TV label.
+    pub fn input_icon_shown(&self, input: &Input) -> &'static str {
+        self.input_icon(&input.id)
+            .unwrap_or_else(|| detected_input_icon(input, self.input_name(input)))
     }
 
     /// Saves a cleaned name; an empty name restores the port title.
@@ -1182,6 +1195,60 @@ pub const INPUT_ICONS: [(&str, &str); 11] = [
 ];
 
 pub const INPUT_NAME_LIMIT: usize = 40;
+
+/// A custom name such as "PS5" can choose the icon, then the device showing on the input
+/// right now, otherwise the TV's label.
+pub fn detected_input_icon(input: &Input, custom: Option<&str>) -> &'static str {
+    [custom, input.device.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(device_icon)
+        .find(|icon| *icon != "hdmi")
+        .unwrap_or_else(|| device_icon(&input.title))
+}
+
+pub fn device_icon(name: &str) -> &'static str {
+    // TV labels can append a device category, e.g. "PS5 Game Console".
+    // Match short aliases as words so unrelated names do not acquire branding.
+    let playstation_alias = name.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+        ["ps1", "ps2", "ps3", "ps4", "ps5"]
+            .iter()
+            .any(|alias| word.eq_ignore_ascii_case(alias))
+    });
+    let name = name.to_lowercase().replace(' ', "");
+    if playstation_alias
+        || name.contains("playstation")
+        || ["ps1", "ps2", "ps3", "ps4", "ps5"].contains(&name.as_str())
+    {
+        "playstation"
+    } else if name.contains("appletv") {
+        "apple-tv"
+    } else if name.contains("usb") {
+        "usb"
+    } else if name.contains("switch2") {
+        "switch2"
+    } else if name.contains("switch") {
+        "switch"
+    } else if name.contains("shield") {
+        "shield"
+    } else if name.contains("xbox") {
+        "xbox"
+    } else if name.contains("console") {
+        "console"
+    } else if ["pc", "computer", "laptop"]
+        .iter()
+        .any(|part| name.contains(part))
+    {
+        "computer"
+    } else if ["stream", "fire", "roku"]
+        .iter()
+        .any(|part| name.contains(part))
+    {
+        "streamer"
+    } else {
+        "hdmi"
+    }
+}
 
 pub fn clean_input_name(name: &str) -> String {
     let clean: String = name.chars().filter(|c| !c.is_control()).collect();
@@ -1330,6 +1397,7 @@ pub fn demo_inventory() -> Inventory {
                 port: "HDMI 1".into(),
                 connected: Some(true),
                 signal: None,
+                device: None,
             },
             Input {
                 id: "com.webos.app.hdmi2".into(),
@@ -1337,6 +1405,7 @@ pub fn demo_inventory() -> Inventory {
                 port: "HDMI 2".into(),
                 connected: Some(true),
                 signal: None,
+                device: None,
             },
             Input {
                 id: "com.webos.app.hdmi3".into(),
@@ -1344,6 +1413,7 @@ pub fn demo_inventory() -> Inventory {
                 port: "HDMI 3".into(),
                 connected: Some(false),
                 signal: None,
+                device: None,
             },
         ],
     };

@@ -181,3 +181,120 @@ fn input_icon_picker_covers_bundled_assets_and_every_language() {
     assert_eq!(state.subpage, Some(Subpage::Inputs));
     assert_eq!(state.focus, Target::Sidebar(crate::state::WIDGETS_SECTION));
 }
+
+/// HDMI 2 as the TV reported it with a PS5 playing through a Sony receiver (2026-12-12).
+fn receiver_with_ps5(ps5_power: &str) -> serde_json::Value {
+    json!({
+        "spdProductDescription": "PS5", "spdSourceDeviceInfo": "GAME", "spdVendorName": "SCEI",
+        "hdmiPlugIn": true, "connected": true, "label": "STR-DN1080", "hdmiSignalExist": true,
+        "id": "HDMI_2", "port": 2, "appId": "com.webos.app.hdmi2",
+        "subList": [
+            {"cecpDevType": 3, "depth": 1, "id": "SIMPLINK", "portId": 2, "physicalAddress": 8192,
+             "cecPower": "On", "uniqueId": 3, "osdName": "STR-DN1080"},
+            {"cecpDevType": 4, "depth": 2, "id": "SIMPLINK", "portId": 2, "physicalAddress": 9216,
+             "cecPower": ps5_power, "uniqueId": 4, "osdName": "PlayStation 5"},
+            {"cecpDevType": 5, "depth": 1, "id": "SIMPLINK", "portId": 2, "physicalAddress": 8192,
+             "cecPower": "On", "uniqueId": 5, "osdName": "STR-DN1080"}
+        ]
+    })
+}
+
+fn parse(entry: serde_json::Value) -> crate::model::Input {
+    crate::platform::normalize_inputs(&json!([entry]))
+        .unwrap()
+        .remove(0)
+}
+
+#[test]
+fn a_console_behind_a_receiver_names_the_input_and_picks_its_logo_only_while_it_is_on() {
+    let language = Language::En;
+    let mut preferences = Preferences::default();
+    let ps5 = parse(receiver_with_ps5("On"));
+    assert_eq!(ps5.device.as_deref(), Some("PS5"));
+    assert_eq!(preferences.input_title(&ps5), "PS5");
+    assert_eq!(preferences.input_icon_shown(&ps5), "playstation");
+    assert_eq!(
+        crate::view::input_status(&ps5, preferences.input_title(&ps5), language),
+        "STR-DN1080 · HDMI 2 · Connected"
+    );
+
+    // Rest mode: the TV still tags the picture "PS5", but HDMI-CEC says it is not on.
+    let resting = parse(receiver_with_ps5("Standby"));
+    assert_eq!(resting.device, None);
+    assert_eq!(preferences.input_title(&resting), "HDMI 2");
+    assert_eq!(preferences.input_icon_shown(&resting), "hdmi");
+    assert_eq!(
+        crate::view::input_status(&resting, preferences.input_title(&resting), language),
+        "STR-DN1080 · Connected"
+    );
+
+    // No picture, or no tag: nothing is named.
+    let mut dark = receiver_with_ps5("On");
+    dark["hdmiSignalExist"] = json!(false);
+    assert_eq!(parse(dark).device, None);
+    for blank in [json!(null), json!(""), json!("  \u{7}")] {
+        let mut untagged = receiver_with_ps5("On");
+        untagged["spdProductDescription"] = blank;
+        assert_eq!(parse(untagged).device, None);
+    }
+
+    // A device without HDMI-CEC is trusted from its picture alone.
+    let mut direct = receiver_with_ps5("Standby");
+    direct["subList"] = json!([]);
+    assert_eq!(parse(direct).device.as_deref(), Some("PS5"));
+    let mut shield = receiver_with_ps5("On");
+    shield["spdProductDescription"] = json!("SHIELD");
+    shield["subList"][1]["osdName"] = json!("NVIDIA SHIELD");
+    shield["subList"][1]["cecPower"] = json!("Standby");
+    assert_eq!(parse(shield).device, None);
+
+    // The receiver's own menu names the receiver once, not twice.
+    let mut menu = receiver_with_ps5("Standby");
+    menu["spdProductDescription"] = json!("STR-DN1080");
+    let menu = parse(menu);
+    assert_eq!(preferences.input_title(&menu), "STR-DN1080");
+    assert_eq!(
+        crate::view::input_status(&menu, preferences.input_title(&menu), language),
+        "HDMI 2 · Connected"
+    );
+
+    // Your own name and your own icon still win.
+    preferences.set_input_name(&ps5.id, "Sony");
+    assert_eq!(preferences.input_title(&ps5), "Sony");
+    assert_eq!(preferences.input_icon_shown(&ps5), "playstation");
+    assert_eq!(
+        crate::view::input_status(&ps5, preferences.input_title(&ps5), language),
+        "STR-DN1080 · HDMI 2 · Connected"
+    );
+    preferences.set_input_name(&ps5.id, "Xbox");
+    assert_eq!(preferences.input_icon_shown(&ps5), "xbox");
+    preferences.set_input_name(&ps5.id, "");
+    preferences.set_input_icon(&ps5.id, "console");
+    assert_eq!(preferences.input_icon_shown(&ps5), "console");
+}
+
+#[test]
+fn home_follows_the_console_on_and_off_without_a_reload() {
+    let mut state = ready();
+    let has = |state: &crate::state::State, name: &str, icon: &str| {
+        let scene = scene(state);
+        scene
+            .draw
+            .iter()
+            .any(|d| matches!(d, Draw::Text(text, ..) if text == name))
+            && scene.draw.iter().any(|d| matches!(d, Draw::TintedImage(path, ..) if path.ends_with(&format!("ui-icons/input-{icon}.lvec"))))
+    };
+    let mut inputs = state.inventory.inputs.clone();
+    inputs[1] = parse(receiver_with_ps5("On"));
+    state.set_inputs(inputs.clone());
+    assert!(has(&state, "PS5", "playstation"));
+    assert!(has(
+        &state,
+        "STR-DN1080 · HDMI 2 · Connected",
+        "playstation"
+    ));
+    inputs[1] = parse(receiver_with_ps5("Standby"));
+    state.set_inputs(inputs);
+    assert!(has(&state, "HDMI 2", "hdmi"));
+    assert!(!has(&state, "PS5", "playstation"));
+}
