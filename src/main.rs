@@ -148,7 +148,7 @@ impl Options {
                     "  --test-update-version VERSION  Preview an available update without HTTP; also LUMA_TEST_UPDATE_VERSION"
                 );
                 println!(
-                    "  --test-app-updates ID=VERSION,...  Preview app updates (PlxNative, Nuvio Native) without HTTP"
+                    "  --test-app-updates ID=VERSION,...  Preview app updates (PlxNative, Nuvio Native, Plyńuvio) without HTTP"
                 );
                 println!(
                     "\n  Press Back / Escape on Home, or hold for 600 ms, to open Recent apps.\n  --script recents,await-recents  Open the desktop recent-app preview."
@@ -1181,6 +1181,7 @@ fn run() -> Result<(), String> {
     let mut foreground = platform::ForegroundCheck::default();
     let mut feedback = feedback::Feedback::default();
     let mut music = music::Music::default();
+    let mut launch_quiet = music::LaunchQuiet::default();
     let mut music_problem: Option<String> = None;
     let mut focused = !start_hidden;
     let mut pointer_motion = PointerMotion::default();
@@ -1601,6 +1602,7 @@ fn run() -> Result<(), String> {
                             state.notify(state.preferences.language.t("appOpenError"));
                         }
                         Ok(()) => {
+                            launch_quiet.opened(Instant::now());
                             state.notice = None;
                             state.dirty = true;
                             let pending = state.record_app_launch(&id);
@@ -2240,6 +2242,9 @@ fn run() -> Result<(), String> {
             Some(false) => music.back(),
             None => {}
         }
+        let in_front =
+            visible && (focused || lume_in_front.load(std::sync::atomic::Ordering::Relaxed));
+        let opening = state.launching || launch_quiet.holds(in_front, Instant::now());
         music.sync(
             &sdl,
             preferences_path
@@ -2247,10 +2252,7 @@ fn run() -> Result<(), String> {
                 .unwrap_or(std::path::Path::new(".")),
             state.preferences.music,
             &state.preferences.music_source,
-            visible
-                && (focused || lume_in_front.load(std::sync::atomic::Ordering::Relaxed))
-                && !state.launching
-                && state.music_audible(),
+            in_front && !opening && state.music_audible(),
             state.preferences.music_level,
         );
         // What plays now, for the controls (redrawn as the seconds tick).

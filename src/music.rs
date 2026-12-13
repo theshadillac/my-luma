@@ -37,6 +37,8 @@ const STALL_REOPEN: Duration = Duration::from_secs(3);
 /// After fading out, the stream is paused once it has been silent this long.
 const PAUSE_AFTER: Duration = Duration::from_secs(2);
 
+/// After an app opens, how long the music waits, faded out, for the app to take the screen.
+const LAUNCH_QUIET: Duration = Duration::from_secs(5);
 /// After this long faded out, a radio stream lets go; it starts live again when heard.
 const RADIO_IDLE: Duration = Duration::from_secs(5);
 /// A radio stream that sends nothing for this long is opened again.
@@ -154,6 +156,34 @@ impl AudioCallback for Player {
             }
         }
         self.0.gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Keeps the music down from the moment the TV says an app opened until the app has taken the
+/// screen. The TV answers the launch while Lume is still in front, so without this the music
+/// faded back in for a moment between the launch and the app appearing.
+#[derive(Debug, Default)]
+pub struct LaunchQuiet {
+    until: Option<Instant>,
+}
+
+impl LaunchQuiet {
+    /// An app opened at `now`.
+    pub fn opened(&mut self, now: Instant) {
+        self.until = Some(now + LAUNCH_QUIET);
+    }
+
+    /// Whether the music stays down now, with Lume `in_front` or not. The hold ends once Lume
+    /// has left the screen (coming back later is heard as usual), or after [`LAUNCH_QUIET`] if
+    /// the app never took the screen.
+    pub fn holds(&mut self, in_front: bool, now: Instant) -> bool {
+        match self.until {
+            Some(until) if in_front && now < until => true,
+            _ => {
+                self.until = None;
+                false
+            }
+        }
     }
 }
 
@@ -1060,6 +1090,24 @@ mod tests {
             shared.jump.lock().unwrap().take(),
             Some(vec![track("a"), track("b"), track("c")])
         );
+    }
+
+    #[test]
+    fn music_stays_down_from_an_app_opening_until_lume_has_left_the_screen() {
+        let start = Instant::now();
+        let mut quiet = LaunchQuiet::default();
+        assert!(!quiet.holds(true, start), "nothing opened: nothing held");
+        quiet.opened(start);
+        // The TV answered the launch; Lume is still in front for a moment.
+        assert!(quiet.holds(true, start + Duration::from_millis(200)));
+        // The app took the screen: the hold ends, and coming back is heard as usual.
+        assert!(!quiet.holds(false, start + Duration::from_millis(600)));
+        assert!(!quiet.holds(true, start + Duration::from_secs(60)));
+        // An app that never takes the screen holds the music only so long.
+        quiet.opened(start);
+        assert!(quiet.holds(true, start + LAUNCH_QUIET - Duration::from_millis(1)));
+        assert!(!quiet.holds(true, start + LAUNCH_QUIET));
+        assert!(!quiet.holds(true, start + LAUNCH_QUIET + Duration::from_secs(1)));
     }
 
     #[test]

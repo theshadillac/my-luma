@@ -1,4 +1,4 @@
-//! Updates for other homebrew apps Lume looks after (PlxNative, Nuvio Native). Each app's own
+//! Updates for other homebrew apps Lume looks after (PlxNative, Nuvio Native, Plyńuvio). Each app's own
 //! Homebrew Channel manifest is checked once a day; nothing installs until the person chooses
 //! Update, and then Homebrew Channel's installer downloads the package, checks its SHA-256 against
 //! the manifest and installs it. A failed download or checksum never reaches the installer.
@@ -22,7 +22,7 @@ pub struct Source {
     pub releases: &'static str,
 }
 
-pub const SOURCES: [Source; 2] = [
+pub const SOURCES: [Source; 3] = [
     Source {
         id: "com.beb.plxnative",
         name: "PlxNative",
@@ -36,6 +36,13 @@ pub const SOURCES: [Source; 2] = [
         // The project's Homebrew Channel repository (its repo.json lists this manifest).
         manifest: "https://rofocale11.github.io/nuvio-native/com.nuvionative.app.manifest.json",
         releases: "https://github.com/rofocale11/nuvio-native/releases/download/",
+    },
+    Source {
+        id: "com.theshadillac.plynuvio",
+        name: "Plyńuvio",
+        // The owner's fork of Nuvio Native; each tagged release attaches this manifest.
+        manifest: "https://github.com/theshadillac/nuvio-native/releases/latest/download/com.theshadillac.plynuvio.manifest.json",
+        releases: "https://github.com/theshadillac/nuvio-native/releases/",
     },
 ];
 
@@ -141,7 +148,7 @@ pub struct Updates {
     pub enabled: bool,
     pub status: crate::update::Status,
     /// One entry per `SOURCES` item, in that order.
-    pub entries: [Entry; 2],
+    pub entries: [Entry; 3],
     /// Set by Check again; the main loop sends the check.
     pub check_requested: bool,
     pub next_check: Option<Instant>,
@@ -499,6 +506,21 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn plynuvio_updates_come_only_from_the_owners_fork() {
+        let plynuvio = source("com.theshadillac.plynuvio").unwrap();
+        let file = "com.theshadillac.plynuvio_1.0.0_arm.ipk";
+        assert_eq!(
+            parse_manifest(plynuvio, &manifest(plynuvio.id, "1.0.0", file))
+                .unwrap()
+                .url,
+            "https://github.com/theshadillac/nuvio-native/releases/latest/download/com.theshadillac.plynuvio_1.0.0_arm.ipk"
+        );
+        let upstream = "https://github.com/Rofocale11/nuvio-native/releases/download/v1.0.0/com.theshadillac.plynuvio_1.0.0_arm.ipk";
+        assert!(parse_manifest(plynuvio, &manifest(plynuvio.id, "1.0.0", upstream)).is_err());
+        assert!(parse_manifest(plynuvio, &manifest("com.nuvionative.app", "1.0.0", file)).is_err());
     }
 
     #[test]
