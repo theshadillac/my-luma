@@ -38,6 +38,23 @@ pub fn decode(mut raw: sys::SDL_Event, webos: bool) -> Event {
                 // extension. These are SDL2's standard ABI discriminants.
                 raw.key.keysym.scancode = sys::SDL_Scancode::SDL_SCANCODE_UNKNOWN;
             }
+            if webos && raw.key.keysym.sym == 0 {
+                // A TV keymap can omit the keycode of a navigation key too (B193, from
+                // lg-luma #429). Only the arrows and OK get one back from their scancode;
+                // text and layout-dependent keys stay untouched.
+                let key = match scancode {
+                    40 => Some(Keycode::Return),
+                    79 => Some(Keycode::Right),
+                    80 => Some(Keycode::Left),
+                    81 => Some(Keycode::Down),
+                    82 => Some(Keycode::Up),
+                    88 => Some(Keycode::KpEnter),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    raw.key.keysym.sym = i32::from(key);
+                }
+            }
         }
     }
     Event::from_ll(raw)

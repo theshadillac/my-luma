@@ -4987,6 +4987,66 @@ fn rain_and_snow_show_only_with_the_option_and_matching_weather() {
 }
 
 #[test]
+fn rain_and_snow_hold_still_once_home_is_idle_and_carry_on_at_the_next_key() {
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    with_forecast(&mut state);
+    if let Some(cache) = &mut state.weather.cache {
+        cache.reading.code = 73;
+    }
+    state.preferences.weather_effects = true;
+    state.tick();
+    assert!(state.precipitation_falling() && state.animating());
+    // A minute without a key: it rests and asks for no more frames.
+    state.last_input = Instant::now() - Duration::from_secs(61);
+    state.tick();
+    assert!(!state.precipitation_falling());
+    assert!(!state.animating(), "resting weather asks for no frames");
+    assert!(state.precipitation_rest.is_some());
+    assert!(
+        scene(&state)
+            .draw
+            .iter()
+            .any(|draw| matches!(draw, crate::renderer::Draw::Shape(rect, ..) if rect.w < 7.)),
+        "resting snow still shows"
+    );
+    // While it rests the drops' clock stands still against the wall clock...
+    let start = Instant::now();
+    state.precipitation_rest = Some(start);
+    let at_rest = state.precipitation_seconds(100.);
+    state.precipitation_rest = Some(start - Duration::from_secs(10));
+    assert!((state.precipitation_seconds(110.) - at_rest).abs() < 0.05);
+    // ...but steps once a minute, so no drop stays on the same pixels all night.
+    state.precipitation_rest = Some(start - Duration::from_secs(90));
+    assert!((state.precipitation_seconds(190.) - at_rest - 1.5).abs() < 0.05);
+    // The next key: falling again, from where the rest left the drops.
+    state.note_input();
+    state.tick();
+    assert!(state.precipitation_falling() && state.precipitation_rest.is_none());
+    assert!((state.precipitation_seconds(190.) - at_rest - 1.5).abs() < 0.05);
+}
+
+#[test]
+fn coming_back_from_an_app_restarts_the_ambient_wait() {
+    use std::time::{Duration, Instant};
+    let mut state = ready();
+    state.preferences.ambient_minutes = 2;
+    // Back from a film longer than the ambient delay: Home would look due at once.
+    state.last_input = Instant::now() - Duration::from_secs(3 * 3600);
+    assert_eq!(state.ambient_due(), Some(Duration::ZERO));
+    assert!(state.idle());
+    state.came_back();
+    assert!(!state.idle());
+    assert!(
+        state
+            .ambient_due()
+            .is_some_and(|due| due > Duration::from_secs(110))
+    );
+    state.ambient_tick(true);
+    assert!(state.ambient.is_none());
+}
+
+#[test]
 fn drawer_toolbar_off_hides_filters_and_search_but_keeps_hidden_apps_reachable() {
     let mut state = ready();
     state.preferences.reduced_motion = true;

@@ -667,6 +667,8 @@ fn input_refresh_active(state: &State, webos: bool, focused: bool, visible: bool
         && focused
         && visible
         && !state.loading
+        // Nothing to show HDMI status on under the ambient screen (B199).
+        && state.ambient.is_none()
         && state.overlay.is_none()
         && state.moving.is_none()
         && state.pressed.is_none()
@@ -1848,6 +1850,9 @@ fn run() -> Result<(), String> {
                         press = None;
                         back_button.cancel();
                         pending = state.return_home();
+                        // Home again (the Home key, or back from an app): idle time starts
+                        // over (B196).
+                        state.came_back();
                         pointer_motion.reset();
                         // A staged Home must come forward itself. If it does not, its
                         // registration would leave the Home key dead: check below.
@@ -1915,6 +1920,11 @@ fn run() -> Result<(), String> {
                         visible = true;
                         // Shown and Restored can come from SDL itself; only focus confirms.
                         if matches!(win_event, WindowEvent::FocusGained) {
+                            // In front again after another app or screen: idle time starts
+                            // over, so ambient waits its full delay (B196).
+                            if !focused {
+                                state.came_back();
+                            }
                             focused = true;
                             foreground.confirmed();
                         }
@@ -2378,7 +2388,7 @@ fn run() -> Result<(), String> {
         if let Some(inputs) = input_refresh.take_pending(inputs_active) {
             state.set_inputs(inputs);
         }
-        if input_refresh.due(Instant::now(), inputs_active) {
+        if input_refresh.due(Instant::now(), inputs_active, state.idle()) {
             platform.send(Request::RefreshInputs);
         }
         weather_tick(&mut state, &weather_service, visible);

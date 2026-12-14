@@ -224,6 +224,11 @@ fn polling_only_runs_on_visible_focused_tv_input_screens_outside_interactions() 
     state.pressed = Some(Target::Input(state.inventory.inputs[0].id.clone()));
     assert!(!active(&state));
     state.pressed = None;
+    // Nothing reads HDMI status under the ambient screen (B199).
+    state.ambient = Some(Instant::now());
+    assert!(!active(&state));
+    state.ambient = None;
+    assert!(active(&state));
     state.open(1);
     assert!(!active(&state));
     state.open(2);
@@ -240,23 +245,23 @@ fn polling_only_runs_on_visible_focused_tv_input_screens_outside_interactions() 
 fn slow_reads_are_bounded_and_errors_preserve_the_last_valid_snapshot() {
     let now = Instant::now();
     let mut refresh = Refresh::default();
-    assert!(!refresh.due(now, true));
-    assert!(refresh.due(now + Duration::from_secs(2), true));
-    assert!(!refresh.due(now + Duration::from_secs(60), true));
+    assert!(!refresh.due(now, true, false));
+    assert!(refresh.due(now + Duration::from_secs(2), true, false));
+    assert!(!refresh.due(now + Duration::from_secs(60), true, false));
     let inputs = demo_inventory().inputs;
     refresh
         .completed(now + Duration::from_secs(60), Ok(inputs.clone()))
         .unwrap();
-    assert!(!refresh.due(now + Duration::from_secs(61), true));
-    assert!(refresh.due(now + Duration::from_secs(62), true));
+    assert!(!refresh.due(now + Duration::from_secs(61), true, false));
+    assert!(refresh.due(now + Duration::from_secs(62), true, false));
     assert!(
         refresh
             .completed(now + Duration::from_secs(63), Err("unavailable".into()))
             .is_err()
     );
-    assert!(!refresh.due(now + Duration::from_secs(72), true));
+    assert!(!refresh.due(now + Duration::from_secs(72), true, false));
     assert_eq!(refresh.take_pending(true).unwrap(), inputs);
-    assert!(refresh.due(now + Duration::from_secs(73), true));
+    assert!(refresh.due(now + Duration::from_secs(73), true, false));
 }
 
 #[test]
@@ -273,8 +278,8 @@ fn snapshots_wait_for_release_and_yield_to_a_newer_full_inventory() {
     refresh.completed(now, Ok(inputs)).unwrap();
     refresh.superseded(now);
     assert!(refresh.take_pending(true).is_none());
-    assert!(!refresh.due(now + Duration::from_secs(1), true));
-    assert!(refresh.due(now + Duration::from_secs(2), true));
+    assert!(!refresh.due(now + Duration::from_secs(1), true, false));
+    assert!(refresh.due(now + Duration::from_secs(2), true, false));
 }
 
 #[test]
@@ -310,19 +315,41 @@ fn a_disconnect_snapshot_cannot_move_the_pressed_card_before_release() {
 }
 
 #[test]
+fn idle_home_reads_hdmi_status_every_half_minute_and_at_once_on_the_next_key() {
+    let now = Instant::now();
+    let at = |seconds: u64| now + Duration::from_secs(seconds);
+    let mut refresh = Refresh::default();
+    assert!(!refresh.due(now, true, false));
+    assert!(refresh.due(at(2), true, false));
+    refresh.completed(at(2), Ok(vec![])).unwrap();
+    // Idle: the read already planned goes ahead, then one every 30 s.
+    assert!(refresh.due(at(4), true, true));
+    refresh.completed(at(4), Ok(vec![])).unwrap();
+    assert!(!refresh.due(at(6), true, true));
+    assert!(!refresh.due(at(33), true, true));
+    assert!(refresh.due(at(34), true, true));
+    refresh.completed(at(34), Ok(vec![])).unwrap();
+    // The first key after that reads at once, then every 2 s again.
+    assert!(!refresh.due(at(40), true, true));
+    assert!(refresh.due(at(41), true, false));
+    refresh.completed(at(41), Ok(vec![])).unwrap();
+    assert!(refresh.due(at(43), true, false));
+}
+
+#[test]
 fn hidden_screens_cancel_scheduled_reads_without_duplicating_in_flight_requests() {
     let now = Instant::now();
     let mut refresh = Refresh::default();
-    assert!(!refresh.due(now, false));
-    assert!(!refresh.due(now + Duration::from_secs(10), true));
-    assert!(!refresh.due(now + Duration::from_secs(11), false));
-    assert!(!refresh.due(now + Duration::from_secs(20), true));
-    assert!(refresh.due(now + Duration::from_secs(22), true));
-    assert!(!refresh.due(now + Duration::from_secs(30), false));
-    assert!(!refresh.due(now + Duration::from_secs(40), true));
+    assert!(!refresh.due(now, false, false));
+    assert!(!refresh.due(now + Duration::from_secs(10), true, false));
+    assert!(!refresh.due(now + Duration::from_secs(11), false, false));
+    assert!(!refresh.due(now + Duration::from_secs(20), true, false));
+    assert!(refresh.due(now + Duration::from_secs(22), true, false));
+    assert!(!refresh.due(now + Duration::from_secs(30), false, false));
+    assert!(!refresh.due(now + Duration::from_secs(40), true, false));
     refresh
         .completed(now + Duration::from_secs(41), Ok(vec![]))
         .unwrap();
-    assert!(!refresh.due(now + Duration::from_secs(42), true));
-    assert!(refresh.due(now + Duration::from_secs(43), true));
+    assert!(!refresh.due(now + Duration::from_secs(42), true, false));
+    assert!(refresh.due(now + Duration::from_secs(43), true, false));
 }

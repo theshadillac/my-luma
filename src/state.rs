@@ -212,6 +212,17 @@ pub const AMBIENT_DRIFT_GLIDE: f32 = 4.;
 /// home, then the top bar and the favourites settle back in. Reduced motion just crossfades.
 pub const AMBIENT_WAKE: f32 = 0.8;
 pub const AMBIENT_WAKE_REDUCED: f32 = 0.4;
+/// After this long without a key, Home counts as idle: rain and snow hold still (B198) and the
+/// HDMI status is read less often (B199).
+pub const HOME_IDLE: Duration = Duration::from_secs(60);
+/// While rain or snow rests, it takes one step of this much falling time a minute, so no drop
+/// stays on the same pixels all night (OLED).
+const PRECIPITATION_REST_STEP: Duration = Duration::from_millis(1500);
+
+/// The steps a rest of this length has taken.
+fn rest_steps(rest: Duration) -> Duration {
+    PRECIPITATION_REST_STEP * u32::try_from(rest.as_secs() / 60).unwrap_or(u32::MAX)
+}
 
 /// The ambient screen as it was when woken, so the wake can run its transition in reverse.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -630,6 +641,10 @@ pub struct State {
     landing: (f32, f32, Instant),
     /// The last remote, pointer or keyboard input, for the ambient screen.
     pub last_input: Instant,
+    /// Rain and snow hold still while Home is idle (B198): when the current rest began, and
+    /// how long the earlier rests held them, so the drops carry on from where they stopped.
+    pub precipitation_rest: Option<Instant>,
+    pub precipitation_rested: Duration,
     /// When the ambient screen started, while it shows.
     pub ambient: Option<Instant>,
     /// The ambient transition last drawn (fades, tour stop and glide), so each changed
@@ -721,6 +736,8 @@ impl State {
         Self {
             landing: (landing, landing, Instant::now()),
             last_input: Instant::now(),
+            precipitation_rest: None,
+            precipitation_rested: Duration::ZERO,
             ambient: None,
             ambient_drawn: None,
             waking: None,
@@ -1057,8 +1074,23 @@ impl State {
             self.ambient_drawn = ambient;
             self.dirty = true;
         }
-        // Falling rain or snow redraws every frame while it shows.
-        if self.precipitation().is_some() && !self.preferences.reduced_motion {
+        // Rain and snow rest while Home is idle (B198): note when a rest starts and ends.
+        let resting =
+            self.precipitation().is_some() && !self.preferences.reduced_motion && self.idle();
+        match (resting, self.precipitation_rest) {
+            (true, None) => {
+                self.precipitation_rest = Some(Instant::now());
+                self.dirty = true;
+            }
+            (false, Some(since)) => {
+                let rest = since.elapsed();
+                self.precipitation_rested += rest.saturating_sub(rest_steps(rest));
+                self.precipitation_rest = None;
+            }
+            _ => {}
+        }
+        // Falling rain or snow redraws every frame while it falls.
+        if self.precipitation_falling() {
             self.dirty = true;
         }
         if let Some((_, since)) = self.page_motion {
@@ -1136,7 +1168,40 @@ impl State {
     }
 
     pub fn animating(&self) -> bool {
-        self.transitioning() || (self.precipitation().is_some() && !self.preferences.reduced_motion)
+        self.transitioning() || self.precipitation_falling()
+    }
+
+    /// No key for a minute: Home is idle.
+    pub fn idle(&self) -> bool {
+        self.last_input.elapsed() >= HOME_IDLE
+    }
+
+    /// Rain or snow is falling: it shows, motion is on, and a key came within the last minute.
+    /// After that it holds still until the next key, so an idle Home (and the ambient screen
+    /// all night) stops drawing frames for it (B198).
+    pub fn precipitation_falling(&self) -> bool {
+        self.precipitation().is_some() && !self.preferences.reduced_motion && !self.idle()
+    }
+
+    /// The rain and snow clock, in seconds within the hour, for wall-clock seconds within the
+    /// hour: the time spent resting is taken off, so the drops hold still while Home is idle
+    /// and carry on from the same place at the next key. A rest moves them one step a minute.
+    pub fn precipitation_seconds(&self, wall: f32) -> f32 {
+        let current = self.precipitation_rest.map_or(Duration::ZERO, |since| {
+            let rest = since.elapsed();
+            rest.saturating_sub(rest_steps(rest))
+        });
+        let held = (self.precipitation_rested + current)
+            .as_secs_f64()
+            .rem_euclid(3600.) as f32;
+        (wall - held).rem_euclid(3600.)
+    }
+
+    /// Luma is in front again after an app or one of the TV's own screens: Home's idle time
+    /// starts over, so the ambient screen waits its full delay instead of fading in at once
+    /// when Home comes back after a long film (B196).
+    pub fn came_back(&mut self) {
+        self.last_input = Instant::now();
     }
 
     /// A one-off transition is running. Unlike `animating`, this ignores the endless

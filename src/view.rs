@@ -1002,11 +1002,14 @@ fn weather_effect(out: &mut Scene, state: &State, now: OffsetDateTime) {
     let Some(kind) = state.precipitation() else {
         return;
     };
-    // Seconds within the hour keep the float precise; drops simply wrap every hour.
+    // Seconds within the hour keep the float precise; drops simply wrap every hour. While Home
+    // is idle the drops rest: their clock holds still, stepping once a minute (B198).
     let t = if state.preferences.reduced_motion {
         0.
     } else {
-        now.unix_timestamp().rem_euclid(3600) as f32 + now.nanosecond() as f32 / 1e9
+        state.precipitation_seconds(
+            now.unix_timestamp().rem_euclid(3600) as f32 + now.nanosecond() as f32 / 1e9,
+        )
     };
     let hash = |n: u32| -> f32 {
         let mut x = n.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;

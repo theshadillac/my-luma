@@ -140,6 +140,28 @@ fn native_home_survives_an_unmapped_or_layout_dependent_keycode() {
 }
 
 #[test]
+fn arrows_and_ok_without_a_keycode_get_theirs_from_the_scancode() {
+    use sdl2::{event::Event, keyboard::Keycode};
+    let key = |scancode: u32, keycode: i32| match native_key(scancode, keycode, true) {
+        Event::KeyDown { keycode, .. } => keycode,
+        _ => panic!("Not a keyboard event"),
+    };
+    for (scancode, expected) in [
+        (40, Keycode::Return),
+        (79, Keycode::Right),
+        (80, Keycode::Left),
+        (81, Keycode::Down),
+        (82, Keycode::Up),
+        (88, Keycode::KpEnter),
+    ] {
+        assert_eq!(key(scancode, 0), Some(expected));
+    }
+    // Only those six: a letter keeps no keycode, and a key that has one keeps it.
+    assert_eq!(key(4, 0), None);
+    assert_eq!(key(82, i32::from(Keycode::A)), Some(Keycode::A));
+}
+
+#[test]
 fn native_back_and_exit_survive_an_unmapped_or_layout_dependent_keycode() {
     use sdl2::{event::Event, keyboard::Keycode};
     for down in [true, false] {
