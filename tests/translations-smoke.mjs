@@ -298,9 +298,9 @@ try {
   assert.ok(vietnameseSystem.ui_text.includes('Tiếng Việt'));
   contains(vietnameseSystem, 'language', 'vi');
   const vietnameseOptions = await scenario('vi-app-options', 'apps,down,enter');
-  for (const key of ['open', 'removeFavorite', 'hideApp', 'deleteApp'])
+  for (const key of ['open', 'restartApp', 'removeFavorite', 'hideApp', 'deleteApp'])
     contains(vietnameseOptions, key, 'vi');
-  const deleteConfirmation = 'apps,down,enter,down,down,down,enter';
+  const deleteConfirmation = 'apps,down,enter,down,down,down,down,enter';
   const vietnameseDelete = await scenario('vi-delete-confirm', deleteConfirmation);
   assert.equal(vietnameseDelete.focus, 'CancelDelete');
   contains(vietnameseDelete, 'cancel', 'vi');

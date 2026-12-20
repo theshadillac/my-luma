@@ -339,34 +339,15 @@ impl<'a, S: System> Home<'a, S> {
         }
         Err("SAM did not read the expected Home manifest".into())
     }
-    fn normal_running(&self) -> Result<bool> {
-        let reply = accepted(self.luna("running", json!({}))?)?;
-        Ok(reply["running"]
-            .as_array()
-            .is_some_and(|apps| apps.iter().any(|app| app["id"] == APP)))
-    }
     fn close_normal(&self) -> Result<()> {
-        if !self.normal_running()? {
-            return Ok(());
-        }
-        if let Err(error) = self
-            .luna("closeByAppId", json!({"id":APP}))
-            .and_then(accepted)
-        {
-            if self.normal_running()? {
-                return Err(error);
-            }
-            return Ok(());
-        }
-        for i in 0..=5 {
-            if !self.normal_running()? {
-                return Ok(());
-            }
-            if i < 5 {
-                self.system.pause();
+        use crate::apps::CloseError;
+        match crate::apps::close_app(self.system, APP) {
+            Ok(()) => Ok(()),
+            Err(CloseError::Refused(error) | CloseError::Failed(error)) => Err(error),
+            Err(CloseError::StillRunning) => {
+                Err("Close Luma before enabling Home integration".into())
             }
         }
-        Err("Close Luma before enabling Home integration".into())
     }
     fn set_key_filters(&self, on: bool) -> Result<()> {
         let reply = accepted(system::luna(

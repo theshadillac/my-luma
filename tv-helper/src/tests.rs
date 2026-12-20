@@ -1160,3 +1160,81 @@ fn installed_filter_template_names_the_selected_target() {
     assert!(home::filter_source("var other = 1;", home::HOME).is_err());
     assert!(home::filter_source(FILTER_SOURCE, "com.webos.app.livetv").is_err());
 }
+
+// ---- Restart app: closing another app completely (`apps::close`) ----
+
+const STUCK: &str = "youtube.leanback.ytv.v1";
+fn running_list(ids: &[&str]) -> Result<Value> {
+    Ok(
+        json!({"returnValue":true,"running":ids.iter().map(|id| json!({"id":id})).collect::<Vec<_>>()}),
+    )
+}
+fn closes_of(f: &Fixture, id: &str) -> usize {
+    f.calls()
+        .iter()
+        .filter(|s| s.contains("/closeByAppId ") && s.contains(id))
+        .count()
+}
+
+#[test]
+fn restart_close_closes_a_running_app_and_waits_until_it_is_gone() {
+    let f = Fixture::new();
+    f.reply("running", running_list(&["other.app", STUCK]));
+    f.reply("closeByAppId", Ok(json!({"returnValue":true})));
+    f.reply("running", running_list(&[STUCK]));
+    f.reply("running", running_list(&["other.app"]));
+    apps::close(&f, STUCK).unwrap();
+    assert_eq!(closes_of(&f, STUCK), 1);
+    assert_eq!(f.pauses.get(), 1, "one wait while SAM still listed it");
+}
+
+#[test]
+fn restart_close_leaves_an_app_that_is_not_running_alone() {
+    let f = Fixture::new();
+    f.reply("running", running_list(&["other.app"]));
+    apps::close(&f, STUCK).unwrap();
+    assert_eq!(
+        closes_of(&f, STUCK),
+        0,
+        "nothing to close: the launch starts it fresh"
+    );
+}
+
+#[test]
+fn restart_close_reports_an_app_that_never_leaves_and_waits_boundedly() {
+    let f = Fixture::new();
+    for _ in 0..8 {
+        f.reply("running", running_list(&[STUCK]));
+    }
+    f.reply("closeByAppId", Ok(json!({"returnValue":true})));
+    let error = apps::close(&f, STUCK).unwrap_err();
+    assert!(error.contains("still running"), "{error}");
+    assert_eq!(f.pauses.get(), apps::WAIT);
+}
+
+#[test]
+fn restart_close_counts_a_refused_close_only_when_the_app_is_still_there() {
+    let f = Fixture::new();
+    f.reply("running", running_list(&[STUCK]));
+    f.reply(
+        "closeByAppId",
+        Ok(json!({"returnValue":false,"errorText":"refused"})),
+    );
+    f.reply("running", running_list(&[]));
+    apps::close(&f, STUCK).unwrap();
+    let f = Fixture::new();
+    f.reply("running", running_list(&[STUCK]));
+    f.reply(
+        "closeByAppId",
+        Ok(json!({"returnValue":false,"errorText":"refused"})),
+    );
+    f.reply("running", running_list(&[STUCK]));
+    assert!(apps::close(&f, STUCK).unwrap_err().contains("refused"));
+}
+
+#[test]
+fn restart_close_refuses_an_invalid_identifier_without_asking_the_tv() {
+    let f = Fixture::new();
+    assert!(apps::close(&f, "bad id;reboot").is_err());
+    assert!(f.calls().is_empty());
+}

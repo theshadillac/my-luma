@@ -6212,14 +6212,14 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
     } else {
         crate::platform::can_uninstall(id)
     };
+    // An app's rows: Open, Restart app (where it can be), the favourite and hide toggles, Delete.
+    let app_rows = 3 + usize::from(crate::platform::can_restart(id)) + usize::from(deletable);
     let height = if shortcut {
         176.
     } else if background {
         if deletable { 329.6 } else { 252.8 }
-    } else if deletable {
-        329.6
     } else {
-        252.8
+        22.4 + app_rows as f32 * 76.8
     };
     let card = anchor.unwrap_or(Rect::new(460., 380., 256., 153.6));
     let x = if card.x + card.w + 32. + 520. <= 1836. {
@@ -6281,25 +6281,26 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
         }
         actions
     } else {
-        vec![
-            (Target::OpenApp, language.t("open")),
-            (
-                Target::Option(0),
-                if favorite {
-                    language.t("removeFavorite")
-                } else {
-                    language.t("addFavorite")
-                },
-            ),
-            (
-                Target::Option(1),
-                language.t(if hidden { "showApp" } else { "hideApp" }),
-            ),
-            (Target::Option(2), language.t("deleteApp")),
-        ]
-        .into_iter()
-        .take(if deletable { 4 } else { 3 })
-        .collect()
+        let mut actions = vec![(Target::OpenApp, language.t("open"))];
+        if crate::platform::can_restart(id) {
+            actions.push((Target::RestartApp, language.t("restartApp")));
+        }
+        actions.push((
+            Target::Option(0),
+            if favorite {
+                language.t("removeFavorite")
+            } else {
+                language.t("addFavorite")
+            },
+        ));
+        actions.push((
+            Target::Option(1),
+            language.t(if hidden { "showApp" } else { "hideApp" }),
+        ));
+        if deletable {
+            actions.push((Target::Option(2), language.t("deleteApp")));
+        }
+        actions
     };
     for (row, (target, label)) in actions.into_iter().enumerate() {
         let rect = Rect::new(
@@ -6345,6 +6346,7 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
             assets,
             match &target {
                 Target::OpenApp | Target::TileTest(_) => "arrow",
+                Target::RestartApp => "refresh",
                 Target::UseBackground => "check",
                 Target::Option(0) => {
                     if favorite {

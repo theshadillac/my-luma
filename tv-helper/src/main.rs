@@ -11,7 +11,7 @@ fn run() -> luma_tv_helper::Result<Value> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|s| s == "--help") {
         println!(
-            "luma-helper: home COMMAND [APP_DIR] [HOME_ID] | read-app-icon JSON | sync-splash JSON | uninstall-app ID | tv-input COMMAND [APP_DIR]"
+            "luma-helper: home COMMAND [APP_DIR] [HOME_ID] | read-app-icon JSON | sync-splash JSON | uninstall-app ID | close-app ID | tv-input COMMAND [APP_DIR]"
         );
         return Ok(serde_json::json!({"returnValue":true}));
     }
@@ -45,6 +45,16 @@ fn run() -> luma_tv_helper::Result<Value> {
             )
         }
         "uninstall-app" => Ok(uninstall::remove(arg(1)?, sys.uid())),
+        // Restart app: close one app completely (Lume launches it afterwards). Never Lume itself.
+        "close-app" => {
+            luma_tv_helper::system::root(&sys)?;
+            let id = arg(1)?;
+            if id == luma_tv_helper::APP || id == luma_tv_helper::LEGACY_APP {
+                return Err("Lume does not close itself".into());
+            }
+            luma_tv_helper::apps::close(&sys, id)?;
+            Ok(serde_json::json!({"returnValue":true}))
+        }
         "home" => home::dispatch(
             &sys,
             arg(1)?,

@@ -104,8 +104,17 @@ and the vector power-icon **Quit app** action separately from General preference
 worker without changing preferences. An active icon read finishes before disk entries are
 removed, so it cannot restore stale artwork after the reset.
 On Apps, OK or a normal pointer click on an app opens its side popup, with **Open** first and focused by
-default, followed by favorite, hide/show and **Delete app** actions. A second OK launches the app.
+default, followed by **Restart app**, favorite, hide/show and **Delete app** actions. A second OK launches the app.
 Home favorites, Inputs and Recent apps launch directly. Hold OK on Home still reorders favorites.
+**Restart app** is a stuck app's way out (a black screen on launch is usually the app's suspended
+instance coming back): the platform worker closes the app completely, then launches it fresh. The close
+is the helper's one `apps::close` — an accepted `com.webos.applicationManager/closeByAppId`, then a
+bounded wait (five one-second pauses) until SAM's `running` list no longer holds the app; an app that is
+not running is only launched. Root Home calls it in process; a normal launch runs the packaged
+`luma-helper close-app ID` through Homebrew Channel's `exec`. It is never offered for Luma's own IDs,
+the Home identities, Homebrew Channel, custom tiles or preview cards (`platform::can_restart`), and the
+helper refuses Luma's IDs again. A failed close or launch shows "This app couldn't be restarted"; nothing
+is retried.
 Background cards open the same side popup with **Use background** first and **Delete background**
 only for inactive backgrounds. Deletion requires confirmation with **Cancel** focused by default.
 Uploaded images are deleted on the wallpaper worker; bundled assets remain in the package, with

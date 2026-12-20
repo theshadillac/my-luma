@@ -225,6 +225,8 @@ pub enum Request {
     Refresh,
     RefreshInputs,
     Launch(String),
+    /// Restart app: close the app completely, then launch it (answered as `Response::Launched`).
+    Restart(String),
     /// An app opened at one title, with the params that app understands.
     LaunchTitle(String, Value),
     Uninstall(String),
@@ -240,6 +242,8 @@ pub enum Response {
     Launched {
         id: String,
         result: Result<(), String>,
+        /// A Restart app request: a failure is reported as a failed restart.
+        restart: bool,
     },
     Uninstalled {
         id: String,
@@ -380,6 +384,7 @@ impl Platform {
                         Response::Uninstalled { id, result }
                     }
                     Request::LaunchTitle(id, params) => Response::Launched {
+                        restart: false,
                         result: if !webos {
                             Ok(())
                         } else if !valid_app_id(&id) || !params.is_object() {
@@ -393,7 +398,25 @@ impl Platform {
                         },
                         id,
                     },
+                    Request::Restart(id) => Response::Launched {
+                        restart: true,
+                        result: if webos {
+                            close_for_restart(&id).and_then(|()| {
+                                call(
+                                    "luna://com.webos.applicationManager/launch",
+                                    json!({"id": id}),
+                                )
+                                .map(|_| ())
+                            })
+                        } else if can_restart(&id) {
+                            Ok(())
+                        } else {
+                            Err("This application cannot be restarted".into())
+                        },
+                        id,
+                    },
                     Request::Launch(id) => Response::Launched {
+                        restart: false,
                         result: if webos {
                             if crate::scroll_preview::is_placeholder(&id) {
                                 Err("Scroll preview cards cannot be launched".into())
@@ -586,6 +609,55 @@ pub fn can_uninstall(id: &str) -> bool {
                 | "org.webosbrew.hbchannel"
                 | "org.webosbrew.hbchannel.service"
         )
+}
+
+/// **Can Restart app close and reopen `id`?** Any app but Lume itself, a launcher identity, Homebrew
+/// Channel (whose exec carries the close when Lume is not root), a custom tile or a preview card.
+pub fn can_restart(id: &str) -> bool {
+    valid_app_id(id)
+        && !id.starts_with(crate::model::CUSTOM_TILE_PREFIX)
+        && !crate::scroll_preview::is_placeholder(id)
+        && !matches!(
+            id,
+            APP_ID
+                | LEGACY_APP_ID
+                | HOME_ID
+                | FULL_HOME_ID
+                | "com.luma.native"
+                | "com.luma.launcher"
+                | "com.luma.launcher.native"
+                | "org.webosbrew.hbchannel"
+                | "org.webosbrew.hbchannel.service"
+        )
+}
+
+/// **Close `id` completely** for Restart app: in Lume's own process when it already runs as root (as
+/// Home), else through the TV helper run by Homebrew Channel's exec, as root. Either way the helper's
+/// one `apps::close` (an accepted `closeByAppId`, then a bounded wait until SAM no longer lists it).
+fn close_for_restart(id: &str) -> Result<(), String> {
+    if !can_restart(id) {
+        return Err("This application cannot be restarted".into());
+    }
+    #[cfg(all(feature = "webos", unix))]
+    if unsafe { libc::geteuid() } == 0 {
+        return luma_tv_helper::apps::close(&luma_tv_helper::system::Tv, id);
+    }
+    let command = helper_command("close-app", &[id.to_owned()])?;
+    #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+    let result = crate::luna::call_with_timeout(
+        "luna://org.webosbrew.hbchannel.service/exec",
+        &json!({"command": command}),
+        std::time::Duration::from_secs(20),
+    );
+    #[cfg(not(all(feature = "webos", target_os = "linux", target_arch = "arm")))]
+    let result = raw_call(
+        "luna://org.webosbrew.hbchannel.service/exec",
+        &json!({"command": command}),
+    );
+    result
+        .and_then(checked_response)
+        .and_then(|envelope| command_reply(&envelope))
+        .map(|_| ())
 }
 
 pub fn uninstall_request(id: &str) -> Result<(&'static str, Value), String> {

@@ -454,6 +454,29 @@ fn effects(
                     }
                 }
             }
+            // Restart app: the platform worker closes the app completely, then launches it.
+            Effect::Restart(id) => {
+                if !state.launching {
+                    if platform.webos {
+                        state.launching = true;
+                        state.notify(state.preferences.language.t("restarting"));
+                        platform.send(Request::Restart(id));
+                    } else {
+                        let title = state
+                            .inventory
+                            .apps
+                            .iter()
+                            .find(|a| a.id == id)
+                            .map_or(id.as_str(), |app| app.title.as_str());
+                        state.notify(
+                            state
+                                .preferences
+                                .language
+                                .format("desktopPreview", &[("app", title)]),
+                        );
+                    }
+                }
+            }
             Effect::FireWebhook(tile) => webhook.send(tile),
             Effect::UpdateDownload(release) => updates.request(update::Request::Download(release)),
             Effect::AppUpdateInstall(id, version) => {
@@ -1596,12 +1619,20 @@ fn run() -> Result<(), String> {
                         eprintln!("Luma HDMI refresh: {error}");
                     }
                 }
-                Response::Launched { id, result } => {
+                Response::Launched {
+                    id,
+                    result,
+                    restart,
+                } => {
                     state.launching = false;
                     match result {
                         Err(error) => {
                             eprintln!("{error}");
-                            state.notify(state.preferences.language.t("appOpenError"));
+                            state.notify(state.preferences.language.t(if restart {
+                                "appRestartError"
+                            } else {
+                                "appOpenError"
+                            }));
                         }
                         Ok(()) => {
                             launch_quiet.opened(Instant::now());

@@ -379,6 +379,8 @@ pub enum Target {
     DismissNotice,
     Option(usize),
     OpenApp,
+    /// An app's hold menu: close the app completely, then open it fresh (a stuck app's way out).
+    RestartApp,
     ConfirmDelete,
     CancelDelete,
     Key(usize),
@@ -571,6 +573,8 @@ pub enum Effect {
     /// Refresh apps: read the inventory and every app icon again.
     Reload,
     Launch(String),
+    /// Close this app completely, then open it fresh (answered as `Response::Launched`).
+    Restart(String),
     /// Opens an app at one title: the app id and the launch params it understands.
     LaunchTitle(String, serde_json::Value),
     Uninstall(String),
@@ -5104,6 +5108,16 @@ impl State {
             Target::App(_) if self.page == Page::Apps && !self.launching => self.options(),
             Target::App(id) | Target::Input(id) if !self.launching => {
                 return vec![Effect::Launch(id)];
+            }
+            Target::RestartApp if !self.launching => {
+                if let Some(Overlay::Options { id, .. }) = &self.overlay
+                    && crate::platform::can_restart(id)
+                    && self.inventory.apps.iter().any(|app| &app.id == id)
+                {
+                    let id = id.clone();
+                    self.back();
+                    return vec![Effect::Restart(id)];
+                }
             }
             Target::OpenApp if !self.launching => {
                 if let Some(Overlay::Options { id, .. }) = &self.overlay

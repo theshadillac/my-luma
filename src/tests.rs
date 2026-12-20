@@ -1352,11 +1352,10 @@ fn a_notice_does_not_escape_modal_focus_and_closing_restores_the_app() {
     state.notify("Saved");
     state.focus = Target::App("netflix".into());
     state.options();
-    assert!(
-        controls(&state)
-            .iter()
-            .all(|c| matches!(c.target, Target::OpenApp | Target::Option(_)))
-    );
+    assert!(controls(&state).iter().all(|c| matches!(
+        c.target,
+        Target::OpenApp | Target::RestartApp | Target::Option(_)
+    )));
     state.focus = Target::Option(1);
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Option(2));
@@ -1379,12 +1378,10 @@ fn delete_confirmation_defaults_to_cancel_and_back_restores_side_popup() {
     state.options();
     let popup_scene = scene(&state);
     let popup = popup_scene.modal.unwrap();
-    assert!(
-        popup_scene
-            .controls
-            .iter()
-            .all(|control| matches!(control.target, Target::OpenApp | Target::Option(_)))
-    );
+    assert!(popup_scene.controls.iter().all(|control| matches!(
+        control.target,
+        Target::OpenApp | Target::RestartApp | Target::Option(_)
+    )));
     assert!(!popup_scene.draw[parent_draw_count..].iter().any(|draw| matches!(draw,
         crate::renderer::Draw::Text(value, rect, ..) if popup.contains(rect.x, rect.y)
             && ["Netflix", "Streaming", "Select", "Close", "OK", "Back"].contains(&value.as_str()))));
@@ -1400,7 +1397,11 @@ fn delete_confirmation_defaults_to_cancel_and_back_restores_side_popup() {
             _ => None,
         })
         .collect();
-    assert_eq!(action_icons.len(), 4);
+    assert_eq!(
+        action_icons.len(),
+        5,
+        "Open, Restart app, favourite, hide, delete"
+    );
     assert!(
         action_icons
             .iter()
@@ -7153,4 +7154,52 @@ fn a_damaged_settings_file_starts_lume_and_is_kept() {
         "a good file isn't copied"
     );
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// **Restart app**: an app's hold menu offers it second, after Open; it closes the menu and asks the
+/// platform for one fresh start (the app closed completely, then launched), and nothing else.
+#[test]
+fn an_apps_hold_menu_offers_restart_app_which_asks_for_one_fresh_start() {
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    state.open(1);
+    state.focus = Target::App("netflix".into());
+    state.options();
+    let targets: Vec<_> = controls(&state).into_iter().map(|c| c.target).collect();
+    assert_eq!(targets[..2], [Target::OpenApp, Target::RestartApp]);
+    let scene = scene(&state);
+    let panel = scene.modal.unwrap();
+    assert!(scene.draw.iter().any(|draw| matches!(draw,
+        crate::renderer::Draw::Text(value, rect, ..) if value == "Restart app" && panel.contains(rect.x, rect.y))));
+    state.focus = Target::RestartApp;
+    let effects = state.activate();
+    assert!(
+        matches!(effects.as_slice(), [Effect::Restart(id)] if id == "netflix"),
+        "one restart request"
+    );
+    assert!(state.overlay.is_none(), "the menu closes");
+    assert_eq!(state.focus, Target::App("netflix".into()));
+    // While an open or restart is in flight, a second one is not asked for.
+    state.launching = true;
+    state.options();
+    state.focus = Target::RestartApp;
+    assert!(state.activate().is_empty());
+}
+
+#[test]
+fn restart_is_never_offered_for_lume_a_launcher_or_homebrew_channel() {
+    for id in [
+        "com.theshadillac.lume",
+        "com.ecklf.luma",
+        crate::platform::HOME_ID,
+        crate::platform::FULL_HOME_ID,
+        "org.webosbrew.hbchannel",
+        "org.webosbrew.hbchannel.service",
+        "bad id",
+    ] {
+        assert!(!crate::platform::can_restart(id), "{id}");
+    }
+    for id in ["netflix", "youtube.leanback.v4", "com.webos.app.browser"] {
+        assert!(crate::platform::can_restart(id), "{id}");
+    }
 }
