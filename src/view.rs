@@ -5493,7 +5493,10 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 false,
             );
             out.text(
-                if let Some(latest) = &state.available_update {
+                if state.clock_wrong {
+                    // B219: the quiet note lives here, where a wrong clock shows (checks fail).
+                    language.t("clockLooksWrong").to_owned()
+                } else if let Some(latest) = &state.available_update {
                     language.format(
                         "updateVersions",
                         &[("current", assets.version.trim()), ("latest", latest)],

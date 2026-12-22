@@ -277,6 +277,44 @@ pub fn parse(bytes: &[u8]) -> (Preferences, bool) {
     (preferences, false)
 }
 
+/// Tries left after a failed settings save (B222): one 30 s later, and one when Lume goes behind
+/// an app or closes, each with the settings as they are then. A save that works, a newer one
+/// included, cancels both; a retry that fails arms nothing new.
+#[derive(Debug, Default)]
+pub struct SaveRetry {
+    at: Option<std::time::Instant>,
+    leaving: bool,
+}
+
+impl SaveRetry {
+    pub const AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// A save (not a retry) failed.
+    pub fn failed(&mut self, now: std::time::Instant) {
+        self.at = Some(now + Self::AFTER);
+        self.leaving = true;
+    }
+
+    /// A save worked: nothing is owed.
+    pub fn saved(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The timed try is due now (taken once).
+    pub fn due(&mut self, now: std::time::Instant) -> bool {
+        if self.at.is_some_and(|at| now >= at) {
+            self.at = None;
+            return true;
+        }
+        false
+    }
+
+    /// Lume is going behind an app or closing: the one try owed for that (taken once).
+    pub fn take_leaving(&mut self) -> bool {
+        std::mem::take(&mut self.leaving)
+    }
+}
+
 pub fn save(path: &Path, preferences: &Preferences) -> Result<(), String> {
     if legacy_pending() {
         return Err("Settings not saved: copy them from the old Luma first".into());
@@ -346,6 +384,44 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&temporary);
     }
     result.map_err(|e| format!("Could not save {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod save_retry_tests {
+    use super::SaveRetry;
+
+    #[test]
+    fn a_failed_save_is_tried_again_after_30_seconds_and_once_on_leaving() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut retry = SaveRetry::default();
+        assert!(!retry.due(start + Duration::from_secs(60)));
+        assert!(!retry.take_leaving());
+
+        retry.failed(start);
+        assert!(!retry.due(start + Duration::from_secs(29)));
+        assert!(retry.due(start + Duration::from_secs(30)));
+        assert!(
+            !retry.due(start + Duration::from_secs(90)),
+            "one timed try per failure; a retry that fails arms nothing new"
+        );
+        assert!(
+            retry.take_leaving(),
+            "once more when Lume goes behind an app or closes"
+        );
+        assert!(!retry.take_leaving());
+
+        // Leaving first: the timed try still follows.
+        retry.failed(start);
+        assert!(retry.take_leaving());
+        assert!(retry.due(start + Duration::from_secs(30)));
+
+        // A newer save that worked cancels both tries.
+        retry.failed(start);
+        retry.saved();
+        assert!(!retry.due(start + Duration::from_secs(60)));
+        assert!(!retry.take_leaving());
+    }
 }
 
 #[cfg(all(test, feature = "webos", unix))]

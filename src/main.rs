@@ -375,6 +375,30 @@ impl BackButton {
     }
 }
 
+/// Checks the TV's own clock (never the `--time` drawing override) against this release's date
+/// and logs once when it reads earlier (B219); Settings → System shows the note.
+fn check_clock(state: &mut State) {
+    let now = OffsetDateTime::now_utc();
+    if state.check_clock(now) {
+        eprintln!(
+            "Luma clock: the TV's clock reads {now}, before this release; HTTPS checks will fail until it is set"
+        );
+    }
+}
+
+/// Saves the settings as they are now, for a try owed after a failed save (B222). Quiet: the
+/// failure was already shown once; a retry only logs.
+fn retry_save(state: &mut State, platform: &Platform, preferences: &std::path::Path, when: &str) {
+    match storage::save(preferences, &state.preferences) {
+        Ok(()) => {
+            eprintln!("Luma settings: saved on the retry {when}");
+            state.save_retry.saved();
+            platform.sync_splash(state.preferences.splash_background());
+        }
+        Err(error) => eprintln!("Luma settings: the retry {when} failed too: {error}"),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn effects(
     effects: Vec<Effect>,
@@ -393,7 +417,9 @@ fn effects(
                 if let Err(error) = storage::save(preferences, &state.preferences) {
                     eprintln!("{error}");
                     state.notify(state.preferences.language.t("savedError"));
+                    state.save_retry.failed(Instant::now());
                 } else {
+                    state.save_retry.saved();
                     platform.sync_splash(state.preferences.splash_background());
                 }
             }
@@ -911,6 +937,7 @@ fn run() -> Result<(), String> {
         app_artwork::set_disk_cache(directory.join("icon-cache"));
     }
     let mut state = State::new(initial_preferences);
+    check_clock(&mut state);
     if storage::legacy_pending() {
         state.notify(state.preferences.language.t("legacyNotCopied"));
     }
@@ -1318,7 +1345,9 @@ fn run() -> Result<(), String> {
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {
                         eprintln!("{error}");
                         state.notify(state.preferences.language.t("savedError"));
+                        state.save_retry.failed(Instant::now());
                     } else {
+                        state.save_retry.saved();
                         platform.sync_splash(state.preferences.splash_background());
                         state.notify(state.preferences.language.t("settingsRestored"));
                     }
@@ -1890,6 +1919,7 @@ fn run() -> Result<(), String> {
                         // Home again (the Home key, or back from an app): idle time starts
                         // over (B196).
                         state.came_back();
+                        check_clock(&mut state);
                         pointer_motion.reset();
                         // A staged Home must come forward itself. If it does not, its
                         // registration would leave the Home key dead: check below.
@@ -1915,6 +1945,9 @@ fn run() -> Result<(), String> {
                     ..
                 } if window_id == window.id() => match win_event {
                     WindowEvent::Hidden | WindowEvent::Minimized => {
+                        if state.save_retry.take_leaving() {
+                            retry_save(&mut state, &platform, &preferences_path, "behind an app");
+                        }
                         if matches!(
                             state.overlay,
                             Some(Overlay::WallpaperUpload | Overlay::TileEditor)
@@ -1961,6 +1994,7 @@ fn run() -> Result<(), String> {
                             // over, so ambient waits its full delay (B196).
                             if !focused {
                                 state.came_back();
+                                check_clock(&mut state);
                             }
                             focused = true;
                             foreground.confirmed();
@@ -2653,6 +2687,12 @@ fn run() -> Result<(), String> {
             100
         };
         queued_event = sdl_events::wait(&mut events, timeout, webos);
+        if state.save_retry.due(Instant::now()) {
+            retry_save(&mut state, &platform, &preferences_path, "30 s later");
+        }
+    }
+    if state.save_retry.take_leaving() {
+        retry_save(&mut state, &platform, &preferences_path, "on closing");
     }
     if text_active {
         video.text_input().stop();

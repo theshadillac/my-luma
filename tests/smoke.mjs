@@ -433,7 +433,7 @@ try {
   assert.ok(latestPreview.ui_text.includes('Check again'));
   assert.ok(latestPreview.ui_text.includes(`Current version: ${currentVersion} · Based on Luma`));
   assert.ok(!latestPreview.ui_text.some((label) => label.startsWith('Luma v')));
-  // App updates: a preview offers PlxNative 0.10.1 over 0.10.0; Nuvio Native is current.
+  // App updates: a preview offers Płyń (formerly PlxNative) 0.10.1 over 0.10.0; Nuvio Native is current.
   const appUpdatesArgs = [
     '--test-app-updates',
     'com.beb.plxnative=0.10.1,com.nuvionative.app=0.1.2',

@@ -1,4 +1,4 @@
-//! Updates for other homebrew apps Lume looks after (PlxNative, Nuvio Native, Plyńuvio). Each app's own
+//! Updates for other homebrew apps Lume looks after (Płyń, Nuvio Native, Plyńuvio). Each app's own
 //! Homebrew Channel manifest is checked once a day; nothing installs until the person chooses
 //! Update, and then Homebrew Channel's installer downloads the package, checks its SHA-256 against
 //! the manifest and installs it. A failed download or checksum never reaches the installer.
@@ -25,10 +25,11 @@ pub struct Source {
 pub const SOURCES: [Source; 3] = [
     Source {
         id: "com.beb.plxnative",
-        name: "PlxNative",
+        // PlxNative was renamed Płyń; its repository moved to plyn-tv/plyn on 2026-12-20 (B233).
+        name: "Płyń",
         // Each release attaches this manifest; webosbrew's catalogue points at the same file.
-        manifest: "https://github.com/plxnative/plx-native/releases/latest/download/com.beb.plxnative.manifest.json",
-        releases: "https://github.com/plxnative/plx-native/releases/",
+        manifest: "https://github.com/plyn-tv/plyn/releases/latest/download/com.beb.plxnative.manifest.json",
+        releases: "https://github.com/plyn-tv/plyn/releases/",
     },
     Source {
         id: "com.nuvionative.app",
@@ -54,7 +55,7 @@ pub fn source(id: &str) -> Option<&'static Source> {
 pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 pub const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
 const MANIFEST_LIMIT: u64 = 64 * 1024;
-/// PlxNative bundles FFmpeg; this only rejects nonsense sizes.
+/// Płyń bundles FFmpeg; this only rejects nonsense sizes.
 const MAX_IPK: u64 = 512 * 1024 * 1024;
 /// Homebrew Channel downloads and installs; a slow connection gets this long.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
@@ -476,7 +477,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             release.url,
-            "https://github.com/plxnative/plx-native/releases/latest/download/com.beb.plxnative_0.10.1_arm.ipk"
+            "https://github.com/plyn-tv/plyn/releases/latest/download/com.beb.plxnative_0.10.1_arm.ipk"
         );
         assert_eq!(release.sha256, "ab".repeat(32));
         assert_eq!((release.version.as_str(), release.size), ("0.10.1", 4096));
@@ -506,6 +507,30 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn plxnative_updates_come_from_plyn_its_new_home() {
+        // PlxNative is now Płyń (B233): same app id, releases at plyn-tv/plyn since 2026-12-20.
+        let plyn = source("com.beb.plxnative").unwrap();
+        assert_eq!(plyn.name, "Płyń");
+        let file = "com.beb.plxnative_0.11.0_arm.ipk";
+        assert_eq!(
+            parse_manifest(plyn, &manifest(plyn.id, "0.11.0", file))
+                .unwrap()
+                .url,
+            "https://github.com/plyn-tv/plyn/releases/latest/download/com.beb.plxnative_0.11.0_arm.ipk"
+        );
+        let tagged = "https://github.com/plyn-tv/plyn/releases/download/v0.11.0/com.beb.plxnative_0.11.0_arm.ipk";
+        assert_eq!(
+            parse_manifest(plyn, &manifest(plyn.id, "0.11.0", tagged))
+                .unwrap()
+                .url,
+            tagged
+        );
+        // The old name only redirects; a package served from it is no longer trusted.
+        let old = "https://github.com/plxnative/plx-native/releases/download/v0.11.0/com.beb.plxnative_0.11.0_arm.ipk";
+        assert!(parse_manifest(plyn, &manifest(plyn.id, "0.11.0", old)).is_err());
     }
 
     #[test]

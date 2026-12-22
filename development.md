@@ -121,8 +121,23 @@ each time the panel opens; the button is shown only while that library has video
 Quick settings can hide it. A failed read keeps the last list. Choosing a video launches Plyńuvio
 (`com.theshadillac.plynuvio`, else PlxNative) with its launch link
 `{"plex":{"server":<machineIdentifier from /identity>,"ratingKey":…,"action":"play"}}`, so it plays in
-that app over Ambient and Back returns to Luma. Nothing starts on its own; with neither app installed,
-a notice says to install Plyńuvio.
+that app over Ambient (Back stops it inside that app; the Home key returns to Luma). Nothing starts on
+its own; with neither app installed, a notice says to install Plyńuvio.
+
+**A failed settings save is tried again** (B222): the first failure shows "savedError" once; the
+settings as they are then are saved again 30 s later and once more when Luma goes behind an app or
+closes, both quietly (log only). A save that works, a newer one included, cancels what is owed; a
+retry that fails arms nothing new. The atomic write is unchanged.
+
+**A TV clock earlier than this release** (`state::CLOCK_FLOOR`, B219) is logged once at start or on a
+return to the front, and Settings → System shows "The TV's clock looks wrong…" in place of the
+version line of the update card, since every HTTPS check fails its certificate then. Luma never
+changes the clock. The check reads the TV's own clock, not the `--time` drawing override. Raise the
+floor now and then at a release.
+
+App updates check Płyń (formerly PlxNative, `com.beb.plxnative`) at `plyn-tv/plyn` since 1.26 (B233):
+its repository moved on 2026-12-20, and a package served from the old `plxnative/plx-native` name is
+refused.
 Background cards open the same side popup with **Use background** first and **Delete background**
 only for inactive backgrounds. Deletion requires confirmation with **Cancel** focused by default.
 Uploaded images are deleted on the wallpaper worker; bundled assets remain in the package, with

@@ -6968,7 +6968,7 @@ fn app_updates_show_only_for_installed_apps_and_badge_an_offer() {
     assert!(!plain.updates_badge());
 
     let mut state = with_app_updates();
-    assert_eq!(notice(&state), "PlxNative 0.10.1 is available");
+    assert_eq!(notice(&state), "Płyń 0.10.1 is available");
     assert_eq!(state.app_updates_available(), 1);
     assert!(state.updates_badge());
     let dot = |state: &State| {
@@ -7017,7 +7017,7 @@ fn app_updates_install_only_an_offered_version_and_report_each_step() {
     state.panel_started = None;
     let page = texts(&state);
     for line in [
-        "PlxNative",
+        "Płyń",
         "Install 0.10.1",
         "Current: 0.10.0 · Latest: 0.10.1",
         "Nuvio Native",
@@ -7053,7 +7053,7 @@ fn app_updates_install_only_an_offered_version_and_report_each_step() {
         "com.beb.plxnative".into(),
         Phase::Failed("Invalid file checksum".into())
     )));
-    assert_eq!(notice(&state), "PlxNative was not updated");
+    assert_eq!(notice(&state), "Płyń was not updated");
     assert_eq!(state.installed_version("com.beb.plxnative"), Some("0.10.0"));
     let page = texts(&state);
     assert!(page.contains(&"Invalid file checksum".to_owned()));
@@ -7064,7 +7064,7 @@ fn app_updates_install_only_an_offered_version_and_report_each_step() {
         "com.beb.plxnative".into(),
         Phase::Updated("0.10.1".into())
     )));
-    assert_eq!(notice(&state), "PlxNative was updated to 0.10.1");
+    assert_eq!(notice(&state), "Płyń was updated to 0.10.1");
     assert_eq!(state.installed_version("com.beb.plxnative"), Some("0.10.1"));
     assert!(!state.updates_badge());
     assert!(texts(&state).contains(&"Updated to 0.10.1".to_owned()));
@@ -7294,4 +7294,40 @@ fn screensaver_videos_are_picked_from_the_quick_panel_and_play_in_plynuvio() {
     }));
     state.preferences.toggle_quick(QuickKey::Videos);
     assert!(!state.quick_keys().contains(&QuickKey::Videos));
+}
+
+#[test]
+fn a_tv_clock_set_before_this_release_is_noted_in_settings_only() {
+    use time::OffsetDateTime;
+    let at = |unix| OffsetDateTime::from_unix_timestamp(unix).unwrap();
+    let floor = crate::state::CLOCK_FLOOR;
+    let note = "The TV's clock looks wrong. Check the date and time in the TV's settings.";
+    let shown = |state: &State| {
+        scene(state)
+            .draw
+            .iter()
+            .any(|draw| matches!(draw, crate::renderer::Draw::Text(text, ..) if text == note))
+    };
+    let mut state = ready();
+    assert!(
+        !state.check_clock(at(floor + 86_400)),
+        "a clock after this release says nothing"
+    );
+    assert!(!state.clock_wrong);
+    assert!(
+        state.check_clock(at(0)),
+        "a clock in 1970 is wrong, and reported (logged) once"
+    );
+    assert!(state.clock_wrong);
+    assert!(
+        !state.check_clock(at(floor - 86_400)),
+        "still wrong: not reported again"
+    );
+    assert!(!shown(&state), "never on Home");
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    assert!(shown(&state), "one quiet line in Settings → System");
+    assert!(!state.check_clock(at(floor + 86_400)));
+    assert!(!state.clock_wrong, "a fixed clock clears it");
+    assert!(!shown(&state));
 }

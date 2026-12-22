@@ -7104,5 +7104,22 @@
     "sv": "Installera Plyńuvio för att spela skärmsläckarvideor.",
     "cs": "Pro přehrávání videí spořiče nainstalujte Plyńuvio.",
     "ca": "Instal·la Plyńuvio per reproduir vídeos d’estalvi de pantalla."
+  },
+  "clockLooksWrong": {
+    "zh-tw": "電視時鐘似乎不正確。請在電視設定中檢查日期與時間。",
+    "en": "The TV's clock looks wrong. Check the date and time in the TV's settings.",
+    "de": "Die Uhr des Fernsehers scheint falsch. Prüfe Datum und Uhrzeit in den TV-Einstellungen.",
+    "es": "El reloj del televisor parece incorrecto. Revisa la fecha y la hora en sus ajustes.",
+    "zh": "电视时钟似乎不正确。请在电视设置中检查日期和时间。",
+    "pt": "O relógio da TV parece errado. Verifique a data e a hora nas configurações da TV.",
+    "it": "L'orologio del televisore sembra sbagliato. Controlla data e ora nelle impostazioni del TV.",
+    "ru": "Часы телевизора, похоже, неверны. Проверьте дату и время в настройках ТВ.",
+    "pl": "Zegar telewizora wydaje się błędny. Sprawdź datę i godzinę w ustawieniach telewizora.",
+    "fr": "L'horloge du téléviseur semble fausse. Vérifiez la date et l'heure dans ses réglages.",
+    "vi": "Đồng hồ của TV có vẻ sai. Hãy kiểm tra ngày và giờ trong phần cài đặt của TV.",
+    "nl": "De klok van de tv lijkt niet te kloppen. Controleer de datum en tijd in de tv-instellingen.",
+    "sv": "TV:ns klocka verkar gå fel. Kontrollera datum och tid i TV:ns inställningar.",
+    "cs": "Hodiny televizoru se zdají špatně. Zkontrolujte datum a čas v nastavení televizoru.",
+    "ca": "El rellotge del televisor sembla incorrecte. Comprova la data i l'hora a la configuració."
   }
 }

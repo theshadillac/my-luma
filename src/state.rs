@@ -180,6 +180,9 @@ pub const PLEX_APP: &str = "cdp-30";
 pub const NUVIO_APP: &str = "com.nuvionative.app";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
 pub const PLXNATIVE_APP: &str = "com.beb.plxnative";
+/// A TV clock earlier than this is wrong (B219): 2026-12-21 00:00 UTC, the date of Lume 1.26.
+/// Raise it now and then at a release; a floor that lags only catches less.
+pub const CLOCK_FLOOR: i64 = 1_797_811_200;
 /// Plyńuvio, the owner's Plex + Nuvio app; it takes the same launch link as PlxNative.
 pub const PLYNUVIO_APP: &str = "com.theshadillac.plynuvio";
 
@@ -653,6 +656,10 @@ pub struct State {
     landing: (f32, f32, Instant),
     /// The last remote, pointer or keyboard input, for the ambient screen.
     pub last_input: Instant,
+    /// The TV's clock reads earlier than this release (B219): noted in Settings → System.
+    pub clock_wrong: bool,
+    /// Tries owed after a failed settings save (B222).
+    pub save_retry: crate::storage::SaveRetry,
     /// Rain and snow hold still while Home is idle (B198): when the current rest began, and
     /// how long the earlier rests held them, so the drops carry on from where they stopped.
     pub precipitation_rest: Option<Instant>,
@@ -752,6 +759,8 @@ impl State {
         Self {
             landing: (landing, landing, Instant::now()),
             last_input: Instant::now(),
+            clock_wrong: false,
+            save_retry: crate::storage::SaveRetry::default(),
             precipitation_rest: None,
             precipitation_rested: Duration::ZERO,
             ambient: None,
@@ -1220,6 +1229,19 @@ impl State {
     /// when Home comes back after a long film (B196).
     pub fn came_back(&mut self) {
         self.last_input = Instant::now();
+    }
+
+    /// Checks the TV's clock against this release's date (at start and on each return to the
+    /// front). True only when it has just turned wrong, so the caller logs it once. A clock in
+    /// the past fails every HTTPS certificate check (updates, weather, Plex, Unsplash).
+    pub fn check_clock(&mut self, now: time::OffsetDateTime) -> bool {
+        let wrong = now.unix_timestamp() < CLOCK_FLOOR;
+        let turned = wrong && !self.clock_wrong;
+        if wrong != self.clock_wrong {
+            self.clock_wrong = wrong;
+            self.dirty = true;
+        }
+        turned
     }
 
     /// A one-off transition is running. Unlike `animating`, this ignores the endless
