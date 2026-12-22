@@ -118,11 +118,11 @@ is retried.
 **Screensaver videos** in the gear's quick panel lists the videos of the Plex movie library named
 "Screensaver" (or "Screensavers"), read on the wallpaper worker with the saved Plex token at start and
 each time the panel opens; the button is shown only while that library has videos, and Settings →
-Quick settings can hide it. A failed read keeps the last list. Choosing a video launches Plyńuvio
+Quick settings can hide it. A failed read keeps the last list. Choosing a video launches Shex, formerly Plyńuvio
 (`com.theshadillac.plynuvio`, else PlxNative) with its launch link
 `{"plex":{"server":<machineIdentifier from /identity>,"ratingKey":…,"action":"play"}}`, so it plays in
 that app over Ambient (Back stops it inside that app; the Home key returns to Luma). Nothing starts on
-its own; with neither app installed, a notice says to install Plyńuvio.
+its own; with neither app installed, a notice says to install Shex.
 
 **A failed settings save is tried again** (B222): the first failure shows "savedError" once; the
 settings as they are then are saved again 30 s later and once more when Luma goes behind an app or

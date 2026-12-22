@@ -1,4 +1,4 @@
-//! Updates for other homebrew apps Lume looks after (Płyń, Nuvio Native, Plyńuvio). Each app's own
+//! Updates for other homebrew apps Lume looks after (Płyń, Nuvio Native, Shex). Each app's own
 //! Homebrew Channel manifest is checked once a day; nothing installs until the person chooses
 //! Update, and then Homebrew Channel's installer downloads the package, checks its SHA-256 against
 //! the manifest and installs it. A failed download or checksum never reaches the installer.
@@ -40,7 +40,8 @@ pub const SOURCES: [Source; 3] = [
     },
     Source {
         id: "com.theshadillac.plynuvio",
-        name: "Plyńuvio",
+        // Shex, formerly Plyńuvio (renamed 2026-12-22; same app id and repository).
+        name: "Shex",
         // The owner's fork of Nuvio Native; each tagged release attaches this manifest.
         manifest: "https://github.com/theshadillac/nuvio-native/releases/latest/download/com.theshadillac.plynuvio.manifest.json",
         releases: "https://github.com/theshadillac/nuvio-native/releases/",
@@ -535,6 +536,11 @@ mod tests {
 
     #[test]
     fn plynuvio_updates_come_only_from_the_owners_fork() {
+        assert_eq!(
+            source("com.theshadillac.plynuvio").unwrap().name,
+            "Shex",
+            "renamed 2026-12-22; same app id and releases"
+        );
         let plynuvio = source("com.theshadillac.plynuvio").unwrap();
         let file = "com.theshadillac.plynuvio_1.0.0_arm.ipk";
         assert_eq!(

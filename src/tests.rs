@@ -7263,11 +7263,15 @@ fn screensaver_videos_are_picked_from_the_quick_panel_and_play_in_plynuvio() {
     state.activate();
     state.focus = Target::VideoPick(1);
     assert!(state.activate().is_empty());
-    assert!(state.notice.is_some());
-    // With Plyńuvio installed, the pick plays there.
+    assert_eq!(
+        notice(&state),
+        "Install Shex to play screensaver videos.",
+        "the app is Shex since 2026-12-22 (formerly Plyńuvio, same id)"
+    );
+    // With Shex installed, the pick plays there.
     let mut plynuvio = state.inventory.apps[0].clone();
     plynuvio.id = crate::state::PLYNUVIO_APP.into();
-    plynuvio.title = "Plyńuvio".into();
+    plynuvio.title = "Shex".into();
     state.inventory.apps.push(plynuvio);
     state.focus = Target::VideoPick(1);
     assert_eq!(

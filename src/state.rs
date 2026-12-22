@@ -183,7 +183,7 @@ pub const PLXNATIVE_APP: &str = "com.beb.plxnative";
 /// A TV clock earlier than this is wrong (B219): 2026-12-21 00:00 UTC, the date of Lume 1.26.
 /// Raise it now and then at a release; a floor that lags only catches less.
 pub const CLOCK_FLOOR: i64 = 1_797_811_200;
-/// Plyńuvio, the owner's Plex + Nuvio app; it takes the same launch link as PlxNative.
+/// Shex (formerly Plyńuvio), the owner's Plex + Nuvio app; it takes the same launch link as PlxNative.
 pub const PLYNUVIO_APP: &str = "com.theshadillac.plynuvio";
 
 /// Falling weather drawn over Home's wallpaper.
@@ -1581,7 +1581,7 @@ impl State {
         }
     }
 
-    /// Plays a Screensaver video: the player that takes Plex launch links, Plyńuvio first.
+    /// Plays a Screensaver video: the player that takes Plex launch links, Shex first.
     fn play_screensaver(&mut self, index: usize) -> Vec<Effect> {
         let Some(video) = self.screensavers.videos.get(index) else {
             return vec![];
