@@ -512,6 +512,9 @@ fn deserialize_clock_style<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum QuickKey {
     Ambient,
+    /// Screensaver videos from the Plex library named "Screensaver" (fork); shown only while that
+    /// library has videos.
+    Videos,
     Inputs,
     TvSettings,
     /// Switch wallpaper collections (fork).
@@ -519,8 +522,9 @@ pub enum QuickKey {
 }
 
 impl QuickKey {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Ambient,
+        Self::Videos,
         Self::Inputs,
         Self::Collections,
         Self::TvSettings,
@@ -529,6 +533,7 @@ impl QuickKey {
     pub fn key(self) -> &'static str {
         match self {
             Self::Ambient => "ambient",
+            Self::Videos => "videos",
             Self::Inputs => "inputs",
             Self::TvSettings => "tv-settings",
             Self::Collections => "collections",
@@ -537,6 +542,7 @@ impl QuickKey {
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Ambient => "ambientNow",
+            Self::Videos => "screensaverVideos",
             Self::Inputs => "inputs",
             Self::TvSettings => "tvSettings",
             Self::Collections => "collections",
@@ -545,6 +551,7 @@ impl QuickKey {
     pub fn icon(self) -> &'static str {
         match self {
             Self::Ambient => "clock",
+            Self::Videos => "tv",
             Self::Inputs => "input-hdmi",
             Self::TvSettings => "settings",
             Self::Collections => "grid",

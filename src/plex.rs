@@ -593,6 +593,29 @@ impl Client {
         Ok(tracks)
     }
 
+    /// The videos in the server's Screensaver library (or libraries), with the server's id.
+    pub fn screensavers(&mut self) -> Result<Screensavers, String> {
+        let (server, token) = self
+            .connection()
+            .ok_or("Add your Plex token on the phone page first")?;
+        let sections = self.get_json(&server, &token, "/library/sections")?;
+        let mut videos = Vec::new();
+        for key in screensaver_sections(&sections) {
+            let list = self.get_json(
+                &server,
+                &token,
+                &format!("/library/sections/{key}/all?type=1"),
+            )?;
+            videos.extend(screensaver_videos(&list));
+        }
+        if videos.is_empty() {
+            return Ok(Screensavers::default());
+        }
+        let identity = self.get_json(&server, &token, "/identity")?;
+        let server = machine_identifier(&identity).ok_or("Plex didn't say which server it is")?;
+        Ok(Screensavers { server, videos })
+    }
+
     /// The user's music playlists (smart ones too): key, title and how many songs.
     pub fn playlists(&mut self) -> Result<Vec<Playlist>, String> {
         let (server, token) = self
@@ -1613,6 +1636,79 @@ fn keep_recent(deck: &mut Value, now: u64) {
     }
 }
 
+/// A video in the server's Screensaver library, for the quick panel's Screensaver videos.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScreensaverVideo {
+    /// Its ratingKey on the user's server.
+    pub key: String,
+    pub title: String,
+    /// Its length, rounded up to whole minutes (0 when Plex doesn't say).
+    pub minutes: u32,
+}
+
+/// The Screensaver library's videos and the server they are on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Screensavers {
+    /// The server's `machineIdentifier`, which a player app needs to find the videos.
+    pub server: String,
+    pub videos: Vec<ScreensaverVideo>,
+}
+
+/// The library names that hold screensaver videos, compared without case or outer spaces.
+const SCREENSAVER_LIBRARIES: [&str; 2] = ["screensaver", "screensavers"];
+
+/// The keys of the server's video libraries named "Screensaver" (or "Screensavers").
+fn screensaver_sections(sections: &Value) -> Vec<String> {
+    sections["MediaContainer"]["Directory"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|section| section["type"].as_str() == Some("movie"))
+        .filter(|section| {
+            section["title"].as_str().is_some_and(|title| {
+                SCREENSAVER_LIBRARIES.contains(&title.trim().to_lowercase().as_str())
+            })
+        })
+        .filter_map(|section| section["key"].as_str().filter(|key| library_key(key)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A Screensaver library's videos, in the library's order.
+fn screensaver_videos(list: &Value) -> Vec<ScreensaverVideo> {
+    list["MediaContainer"]["Metadata"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|video| {
+            let key = video["ratingKey"].as_str().filter(|key| library_key(key))?;
+            let title = video["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())?;
+            let minutes = video["duration"]
+                .as_u64()
+                .map_or(0, |ms| ms.div_ceil(60_000));
+            Some(ScreensaverVideo {
+                key: key.to_owned(),
+                title: title.to_owned(),
+                minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
+            })
+        })
+        .collect()
+}
+
+/// The server's `machineIdentifier` from `/identity`, when it looks like one.
+fn machine_identifier(identity: &Value) -> Option<String> {
+    let id = identity["MediaContainer"]["machineIdentifier"].as_str()?;
+    (!id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+    .then(|| id.to_owned())
+}
+
 /// Whether a key names an item on the user's own server (a number), not a Discover title.
 pub fn library_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 20 && key.chars().all(|c| c.is_ascii_digit())
@@ -1912,6 +2008,50 @@ fn gdm_port(reply: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Screensaver videos** come from the server's library named "Screensaver" (or
+    /// "Screensavers", any case): its videos, in the library's own order, with their length.
+    #[test]
+    fn screensaver_videos_come_from_the_library_named_screensaver() {
+        let sections = serde_json::json!({"MediaContainer": {"Directory": [
+            {"key": "1", "type": "movie", "title": "Movies"},
+            {"key": "7", "type": "movie", "title": " screensavers "},
+            {"key": "8", "type": "artist", "title": "Screensaver"},
+            {"key": "../9", "type": "movie", "title": "Screensaver"},
+            {"key": "12", "type": "movie", "title": "Screensaver"}
+        ]}});
+        assert_eq!(screensaver_sections(&sections), ["7", "12"]);
+        let list = serde_json::json!({"MediaContainer": {"Metadata": [
+            {"ratingKey": "501", "type": "movie", "title": "Holiday Village at Night", "duration": 11_400_000},
+            {"ratingKey": "502", "type": "movie", "title": "Ski Resort Village", "duration": 59_000},
+            {"ratingKey": "x/1", "type": "movie", "title": "Bad key", "duration": 1},
+            {"ratingKey": "503", "type": "movie", "title": "  "}
+        ]}});
+        assert_eq!(
+            screensaver_videos(&list),
+            [
+                ScreensaverVideo {
+                    key: "501".into(),
+                    title: "Holiday Village at Night".into(),
+                    minutes: 190
+                },
+                ScreensaverVideo {
+                    key: "502".into(),
+                    title: "Ski Resort Village".into(),
+                    minutes: 1
+                },
+            ]
+        );
+        let identity = serde_json::json!({"MediaContainer": {"machineIdentifier": "0f3c9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f"}});
+        assert_eq!(
+            machine_identifier(&identity).as_deref(),
+            Some("0f3c9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f")
+        );
+        for bad in ["", "has space", "a\"b", &"x".repeat(65)] {
+            let identity = serde_json::json!({"MediaContainer": {"machineIdentifier": bad}});
+            assert_eq!(machine_identifier(&identity), None, "{bad}");
+        }
+    }
 
     #[test]
     fn the_watchlist_tab_sorts_groups_and_leaves_out_empty_rows() {

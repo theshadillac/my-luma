@@ -7070,5 +7070,39 @@
     "sv": "Den här appen kunde inte startas om.",
     "cs": "Tuto aplikaci se nepodařilo restartovat.",
     "ca": "No s’ha pogut reiniciar l’app."
+  },
+  "screensaverVideos": {
+    "zh-tw": "螢幕保護影片",
+    "en": "Screensaver videos",
+    "de": "Bildschirmschoner-Videos",
+    "es": "Vídeos de salvapantallas",
+    "zh": "屏保视频",
+    "pt": "Vídeos de proteção de tela",
+    "it": "Video salvaschermo",
+    "ru": "Видео для заставки",
+    "pl": "Filmy wygaszacza",
+    "fr": "Vidéos d’économiseur",
+    "vi": "Video bảo vệ màn hình",
+    "nl": "Schermbeveiligingsvideo’s",
+    "sv": "Skärmsläckarvideor",
+    "cs": "Videa spořiče",
+    "ca": "Vídeos d’estalvi de pantalla"
+  },
+  "screensaverNeedsPlayer": {
+    "zh-tw": "安裝 Plyńuvio 即可播放螢幕保護影片。",
+    "en": "Install Plyńuvio to play screensaver videos.",
+    "de": "Installiere Plyńuvio, um Bildschirmschoner-Videos abzuspielen.",
+    "es": "Instala Plyńuvio para reproducir vídeos de salvapantallas.",
+    "zh": "安装 Plyńuvio 即可播放屏保视频。",
+    "pt": "Instale o Plyńuvio para reproduzir vídeos de proteção de tela.",
+    "it": "Installa Plyńuvio per riprodurre i video salvaschermo.",
+    "ru": "Установите Plyńuvio, чтобы воспроизводить видео для заставки.",
+    "pl": "Zainstaluj Plyńuvio, aby odtwarzać filmy wygaszacza.",
+    "fr": "Installez Plyńuvio pour lire les vidéos d’économiseur.",
+    "vi": "Cài Plyńuvio để phát video bảo vệ màn hình.",
+    "nl": "Installeer Plyńuvio om schermbeveiligingsvideo’s af te spelen.",
+    "sv": "Installera Plyńuvio för att spela skärmsläckarvideor.",
+    "cs": "Pro přehrávání videí spořiče nainstalujte Plyńuvio.",
+    "ca": "Instal·la Plyńuvio per reproduir vídeos d’estalvi de pantalla."
   }
 }

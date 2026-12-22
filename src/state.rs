@@ -180,6 +180,8 @@ pub const PLEX_APP: &str = "cdp-30";
 pub const NUVIO_APP: &str = "com.nuvionative.app";
 /// PlxNative, the native Plex client: it opens a library title from its launch params.
 pub const PLXNATIVE_APP: &str = "com.beb.plxnative";
+/// Plyńuvio, the owner's Plex + Nuvio app; it takes the same launch link as PlxNative.
+pub const PLYNUVIO_APP: &str = "com.theshadillac.plynuvio";
 
 /// Falling weather drawn over Home's wallpaper.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,9 +189,11 @@ pub enum Precipitation {
     Rain,
     Snow,
 }
-const QUICK_TOGGLES: [Target; 3] = [
+const QUICK_TOGGLES: [Target; 5] = [
     Target::QuickToggle(crate::model::QuickKey::Ambient),
+    Target::QuickToggle(crate::model::QuickKey::Videos),
     Target::QuickToggle(crate::model::QuickKey::Inputs),
+    Target::QuickToggle(crate::model::QuickKey::Collections),
     Target::QuickToggle(crate::model::QuickKey::TvSettings),
 ];
 /// Changing page (Home, the app drawer, Settings) eases the new page in, in seconds.
@@ -304,6 +308,8 @@ pub enum Target {
     /// The top bar's Inputs button (Settings → Widgets → Inputs) and its menu's rows.
     InputsButton,
     InputPick(String),
+    /// A video in the Screensaver videos list, by its place in the list.
+    VideoPick(usize),
     InputsMenu,
     InputInMenu,
     InstallUpdate,
@@ -445,6 +451,8 @@ pub enum Overlay {
     SystemKeyboard,
     /// The Inputs list, opened from the quick settings panel.
     Inputs,
+    /// The Screensaver videos list, opened from the quick settings panel (fork).
+    Videos,
     /// The quick settings panel behind the gear.
     Quick,
     WallpaperUpload,
@@ -686,6 +694,10 @@ pub struct State {
     pub music_request: Option<bool>,
     /// The user's Plex music playlists, once asked for (or why they couldn't be listed).
     pub music_playlists: Option<Result<Vec<crate::plex::Playlist>, String>>,
+    /// The Screensaver library's videos as last read (a failed read keeps these).
+    pub screensavers: crate::plex::Screensavers,
+    /// The Screensaver videos should be read again (at start and when the quick panel opens).
+    screensavers_wanted: bool,
     /// The playlists should be listed (the music source chooser opened).
     music_playlists_wanted: bool,
     /// What the TV did with the last UI sound, e.g. "pulseaudio · playing"; shown in Settings.
@@ -761,6 +773,8 @@ impl State {
             music_request: None,
             music_playlists: None,
             music_playlists_wanted: false,
+            screensavers: crate::plex::Screensavers::default(),
+            screensavers_wanted: true,
             ui_sounds_detail: None,
             ui_sound_outputs: Vec::new(),
             lift_levels: (0., 1.),
@@ -1503,11 +1517,75 @@ impl State {
             .into_iter()
             .filter(|key| self.preferences.quick_shown(*key))
             .filter(|key| *key != QuickKey::Inputs || !self.input_choices().is_empty())
+            .filter(|key| *key != QuickKey::Videos || !self.screensavers.videos.is_empty())
             .collect()
+    }
+
+    /// The Screensaver videos should be read now (once per ask).
+    pub fn take_screensavers(&mut self) -> bool {
+        std::mem::take(&mut self.screensavers_wanted)
+    }
+
+    /// The Screensaver library was read. A failed read keeps the list already known; the list
+    /// open on screen keeps its focus in range.
+    pub fn screensavers_loaded(&mut self, result: Result<crate::plex::Screensavers, String>) {
+        let Ok(screensavers) = result else {
+            return;
+        };
+        if self.screensavers == screensavers {
+            return;
+        }
+        self.screensavers = screensavers;
+        self.dirty = true;
+        let count = self.screensavers.videos.len();
+        if matches!(self.overlay, Some(Overlay::Videos)) {
+            if count == 0 {
+                self.overlay = Some(Overlay::Quick);
+                self.focus = self
+                    .quick_keys()
+                    .first()
+                    .map_or(Target::QuickAll, |key| Target::Quick(*key));
+            } else if let Target::VideoPick(index) = self.focus {
+                self.focus = Target::VideoPick(index.min(count - 1));
+            }
+        } else if matches!(self.overlay, Some(Overlay::Quick))
+            && self.focus == Target::Quick(crate::model::QuickKey::Videos)
+            && count == 0
+        {
+            self.focus = self
+                .quick_keys()
+                .first()
+                .map_or(Target::QuickAll, |key| Target::Quick(*key));
+        }
+    }
+
+    /// Plays a Screensaver video: the player that takes Plex launch links, Plyńuvio first.
+    fn play_screensaver(&mut self, index: usize) -> Vec<Effect> {
+        let Some(video) = self.screensavers.videos.get(index) else {
+            return vec![];
+        };
+        let player = [PLYNUVIO_APP, PLXNATIVE_APP]
+            .into_iter()
+            .find(|id| self.inventory.apps.iter().any(|app| app.id == *id));
+        let Some(player) = player else {
+            self.notify(self.preferences.language.t("screensaverNeedsPlayer"));
+            return vec![];
+        };
+        let params = serde_json::json!({"plex": {
+            "server": self.screensavers.server,
+            "ratingKey": video.key,
+            "action": "play",
+        }});
+        self.overlay = None;
+        self.panel_started = None;
+        self.focus = Target::Nav(2);
+        self.dirty = true;
+        vec![Effect::LaunchTitle(player.into(), params)]
     }
 
     /// The gear opens the quick settings panel.
     pub fn open_quick(&mut self) -> Vec<Effect> {
+        self.screensavers_wanted = true;
         self.overlay = Some(Overlay::Quick);
         self.focus = self
             .quick_keys()
@@ -1811,7 +1889,10 @@ impl State {
         // row stays lowered when focus moves into it.
         let lowered = self.preferences.landing_layout
             && self.page == Page::Home
-            && matches!(self.overlay, None | Some(Overlay::Quick | Overlay::Inputs))
+            && matches!(
+                self.overlay,
+                None | Some(Overlay::Quick | Overlay::Inputs | Overlay::Videos)
+            )
             && self.moving.is_none()
             && (matches!(
                 self.focus,
@@ -1821,6 +1902,7 @@ impl State {
                     | Target::Quick(_)
                     | Target::QuickAll
                     | Target::InputPick(_)
+                    | Target::VideoPick(_)
             ) || !self.home_inputs_shown());
         if lowered { 1. } else { 0. }
     }
@@ -4447,6 +4529,14 @@ impl State {
                 }
                 vec![]
             }
+            QuickKey::Videos => {
+                if !self.screensavers.videos.is_empty() {
+                    self.overlay = Some(Overlay::Videos);
+                    self.focus = Target::VideoPick(0);
+                    self.pressed = None;
+                }
+                vec![]
+            }
             QuickKey::TvSettings => {
                 self.close_quick();
                 vec![Effect::Launch("com.palm.app.settings".into())]
@@ -5095,6 +5185,7 @@ impl State {
                     }
                 }
             }
+            Target::VideoPick(index) if !self.launching => return self.play_screensaver(index),
             Target::InputPick(id) if !self.launching => {
                 self.overlay = None;
                 self.panel_started = None;
@@ -6103,6 +6194,13 @@ impl State {
                 // Back from the Inputs list returns to the quick panel it came from.
                 self.overlay = Some(Overlay::Quick);
                 self.focus = Target::Quick(crate::model::QuickKey::Inputs);
+                self.pressed = None;
+                return vec![];
+            }
+            if matches!(overlay, Overlay::Videos) {
+                // So does Back from the Screensaver videos list.
+                self.overlay = Some(Overlay::Quick);
+                self.focus = Target::Quick(crate::model::QuickKey::Videos);
                 self.pressed = None;
                 return vec![];
             }

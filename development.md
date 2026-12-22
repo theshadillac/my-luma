@@ -115,6 +115,14 @@ not running is only launched. Root Home calls it in process; a normal launch run
 the Home identities, Homebrew Channel, custom tiles or preview cards (`platform::can_restart`), and the
 helper refuses Luma's IDs again. A failed close or launch shows "This app couldn't be restarted"; nothing
 is retried.
+**Screensaver videos** in the gear's quick panel lists the videos of the Plex movie library named
+"Screensaver" (or "Screensavers"), read on the wallpaper worker with the saved Plex token at start and
+each time the panel opens; the button is shown only while that library has videos, and Settings →
+Quick settings can hide it. A failed read keeps the last list. Choosing a video launches Plyńuvio
+(`com.theshadillac.plynuvio`, else PlxNative) with its launch link
+`{"plex":{"server":<machineIdentifier from /identity>,"ratingKey":…,"action":"play"}}`, so it plays in
+that app over Ambient and Back returns to Luma. Nothing starts on its own; with neither app installed,
+a notice says to install Plyńuvio.
 Background cards open the same side popup with **Use background** first and **Delete background**
 only for inactive backgrounds. Deletion requires confirmation with **Cancel** focused by default.
 Uploaded images are deleted on the wallpaper worker; bundled assets remain in the package, with

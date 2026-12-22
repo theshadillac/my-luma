@@ -120,6 +120,8 @@ pub enum Event {
     SpotlightDetails(String, Option<String>, Option<PathBuf>),
     /// The user's Plex music playlists, for the music source chooser (or why not).
     MusicPlaylists(Result<Vec<crate::plex::Playlist>, String>),
+    /// The Plex Screensaver library's videos (or why they couldn't be read).
+    Screensavers(Result<crate::plex::Screensavers, String>),
     /// What Seerr knows of a Spotlight title (by its key), or why it can't say.
     SeerrInfo(String, Result<crate::seerr::Info, String>),
     /// A Discover title's kind (true for a show) and TMDB id, for Nuvio.
@@ -150,6 +152,8 @@ enum Command {
     SpotlightDetails(String, Option<String>, bool),
     /// List the user's Plex music playlists.
     MusicPlaylists,
+    /// Read the Plex Screensaver library's videos.
+    Screensavers,
     /// Ask Seerr about a Spotlight title (by its Discover key).
     SeerrInfo(String),
     Tmdb(String),
@@ -285,6 +289,11 @@ impl Service {
     /// Lists the user's Plex music playlists; answered by `Event::MusicPlaylists`.
     pub fn music_playlists(&self) {
         let _ = self.wake.send(Command::MusicPlaylists);
+    }
+
+    /// Reads the Plex Screensaver library's videos; answered by `Event::Screensavers`.
+    pub fn screensavers(&self) {
+        let _ = self.wake.send(Command::Screensavers);
     }
 
     /// Whether an Unsplash access key is saved on the TV (Discover is offered).
@@ -870,6 +879,9 @@ fn worker(
                 .is_ok()
         }
         Command::MusicPlaylists => sender.send(Event::MusicPlaylists(plex.playlists())).is_ok(),
+        Command::Screensavers => sender
+            .send(Event::Screensavers(plex.screensavers()))
+            .is_ok(),
         Command::SeerrInfo(key) => {
             let info = plex
                 .tmdb(&key)

@@ -7203,3 +7203,95 @@ fn restart_is_never_offered_for_lume_a_launcher_or_homebrew_channel() {
         assert!(crate::platform::can_restart(id), "{id}");
     }
 }
+
+/// **Screensaver videos**: the quick panel offers them once the server's Screensaver library
+/// has videos; one is picked from a list and plays in Plyńuvio (the screensaver is the video,
+/// Lume steps aside), the list asks for a fresh read each time the panel opens.
+#[test]
+fn screensaver_videos_are_picked_from_the_quick_panel_and_play_in_plynuvio() {
+    use crate::model::QuickKey;
+    use crate::plex::{ScreensaverVideo, Screensavers};
+    let mut state = ready();
+    assert!(
+        state.take_screensavers(),
+        "the first list is asked for at start"
+    );
+    assert!(!state.take_screensavers());
+    state.open_quick();
+    assert!(
+        state.take_screensavers(),
+        "and again whenever the panel opens"
+    );
+    assert!(
+        !state.quick_keys().contains(&QuickKey::Videos),
+        "no library, no button"
+    );
+    state.screensavers_loaded(Ok(Screensavers {
+        server: "machine-1".into(),
+        videos: vec![
+            ScreensaverVideo {
+                key: "501".into(),
+                title: "Holiday Village at Night".into(),
+                minutes: 190,
+            },
+            ScreensaverVideo {
+                key: "502".into(),
+                title: "Ski Resort Village".into(),
+                minutes: 205,
+            },
+        ],
+    }));
+    assert!(state.quick_keys().contains(&QuickKey::Videos));
+    state.focus = Target::Quick(QuickKey::Videos);
+    assert!(state.activate().is_empty());
+    assert!(matches!(state.overlay, Some(crate::state::Overlay::Videos)));
+    assert_eq!(state.focus, Target::VideoPick(0));
+    let scene = scene(&state);
+    for title in ["Holiday Village at Night", "Ski Resort Village"] {
+        assert!(
+            scene.draw.iter().any(
+                |draw| matches!(draw, crate::renderer::Draw::Text(value, ..) if value == title)
+            ),
+            "{title}"
+        );
+    }
+    // Back returns to the panel it came from.
+    state.back();
+    assert!(matches!(state.overlay, Some(crate::state::Overlay::Quick)));
+    assert_eq!(state.focus, Target::Quick(QuickKey::Videos));
+    // Without a player that takes the link, a line says so and nothing launches.
+    state.activate();
+    state.focus = Target::VideoPick(1);
+    assert!(state.activate().is_empty());
+    assert!(state.notice.is_some());
+    // With Plyńuvio installed, the pick plays there.
+    let mut plynuvio = state.inventory.apps[0].clone();
+    plynuvio.id = crate::state::PLYNUVIO_APP.into();
+    plynuvio.title = "Plyńuvio".into();
+    state.inventory.apps.push(plynuvio);
+    state.focus = Target::VideoPick(1);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::LaunchTitle(
+            crate::state::PLYNUVIO_APP.into(),
+            serde_json::json!({"plex": {"server": "machine-1", "ratingKey": "502", "action": "play"}})
+        )]
+    );
+    assert!(state.overlay.is_none(), "the list closes");
+    // A failed read keeps the list it had; an empty library takes the button away.
+    state.screensavers_loaded(Err("Lume couldn't reach Plex".into()));
+    assert!(state.quick_keys().contains(&QuickKey::Videos));
+    state.screensavers_loaded(Ok(Screensavers::default()));
+    assert!(!state.quick_keys().contains(&QuickKey::Videos));
+    // Its quick panel switch hides it like the others.
+    state.screensavers_loaded(Ok(Screensavers {
+        server: "machine-1".into(),
+        videos: vec![ScreensaverVideo {
+            key: "501".into(),
+            title: "Village".into(),
+            minutes: 0,
+        }],
+    }));
+    state.preferences.toggle_quick(QuickKey::Videos);
+    assert!(!state.quick_keys().contains(&QuickKey::Videos));
+}

@@ -721,6 +721,7 @@ pub fn scene_with_pill(
         | Overlay::BackgroundDelete { .. }
         | Overlay::Keyboard
         | Overlay::Inputs
+        | Overlay::Videos
         | Overlay::Quick
         | Overlay::WallpaperUpload
         | Overlay::TileEditor
@@ -785,6 +786,7 @@ pub fn scene_with_pill(
             }
             Overlay::Keyboard => keyboard(&mut out, state, assets),
             Overlay::Inputs => inputs_menu(&mut out, state, assets, anchor),
+            Overlay::Videos => videos_menu(&mut out, state, assets),
             Overlay::Quick => quick_panel(&mut out, state, assets),
             Overlay::WallpaperUpload => wallpaper_upload(&mut out, state, assets),
             Overlay::TileEditor => tile_editor(&mut out, state, assets),
@@ -1252,6 +1254,86 @@ fn inputs_menu(out: &mut Scene, state: &State, assets: &Assets, button: Option<R
             out.text(
                 &detail,
                 Rect::new(rect.x + 64. + dot, rect.y + 42., rect.w - 84. - dot, 22.),
+                text(15.2, 400, 0.),
+                if focused {
+                    c(0x242424, 0.62)
+                } else {
+                    c(0xe8e8e8, 0.56)
+                },
+                false,
+            );
+        }
+        out.control(target, rect, false);
+    }
+}
+
+/// The Screensaver videos list, where the quick panel was: each video's title and length.
+fn videos_menu(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let videos = &state.screensavers.videos;
+    let (row_h, pad) = (84., 16.);
+    let panel = Rect::new(
+        1240.,
+        40.,
+        640.,
+        112. + row_h * videos.len() as f32 - 8. + pad + 28.,
+    );
+    out.modal = Some(panel);
+    out.shadow(panel, 36., 120., 25., 0.45);
+    out.draw.push(Draw::RoundedGradient(
+        panel,
+        36.,
+        c(0x34383b, 0.93),
+        c(0x24282d, 0.97),
+    ));
+    out.border(panel, 36., 1., c(0xffffff, 0.14));
+    out.text(
+        language.t("screensaverVideos"),
+        Rect::new(panel.x + 44., panel.y + 40., panel.w - 88., 40.),
+        text(30., 600, -0.01),
+        WHITE,
+        false,
+    );
+    for (index, video) in videos.iter().enumerate() {
+        let rect = Rect::new(
+            panel.x + 28.,
+            panel.y + 112. + index as f32 * row_h,
+            panel.w - 56.,
+            row_h - 8.,
+        );
+        let target = Target::VideoPick(index);
+        let focused = (state.focus == target && !state.pointer)
+            || (state.pointer && state.hover.as_ref() == Some(&target));
+        out.shape(rect, 12., c(0xffffff, if focused { 0.96 } else { 0.10 }));
+        let ink = if focused { c(0x242424, 1.) } else { WHITE };
+        out.icon(
+            assets,
+            "music-play",
+            Rect::new(rect.x + 20., rect.y + (rect.h - 28.) / 2., 28., 28.),
+            ink,
+        );
+        let minutes = (video.minutes > 0)
+            .then(|| language.format("minutesShort", &[("minutes", &video.minutes.to_string())]));
+        out.text(
+            &video.title,
+            Rect::new(
+                rect.x + 64.,
+                if minutes.is_some() {
+                    rect.y + 12.
+                } else {
+                    rect.y + (rect.h - 26.) / 2.
+                },
+                rect.w - 84.,
+                26.,
+            ),
+            text(20.8, 600, -0.02),
+            ink,
+            false,
+        );
+        if let Some(minutes) = minutes {
+            out.text(
+                &minutes,
+                Rect::new(rect.x + 64., rect.y + 42., rect.w - 84., 22.),
                 text(15.2, 400, 0.),
                 if focused {
                     c(0x242424, 0.62)

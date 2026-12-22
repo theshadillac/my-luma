@@ -1337,6 +1337,7 @@ fn run() -> Result<(), String> {
                     state.spotlight_details(&key, summary, art)
                 }
                 wallpapers::Event::MusicPlaylists(result) => state.music_playlists_loaded(result),
+                wallpapers::Event::Screensavers(result) => state.screensavers_loaded(result),
                 wallpapers::Event::SeerrInfo(key, info) => state.seerr_info(&key, info),
                 wallpapers::Event::SeerrRequested(key, sent) => state.seerr_requested(&key, sent),
                 wallpapers::Event::Tmdb(key, found) => {
@@ -1424,6 +1425,11 @@ fn run() -> Result<(), String> {
         }
         if state.take_music_playlists() {
             wallpaper_service.music_playlists();
+        }
+        // Screensaver videos: read once at start and each time the quick panel opens, only
+        // where a Plex token is saved (none means no library to read).
+        if state.take_screensavers() && wallpaper_service.plex_ready() {
+            wallpaper_service.screensavers();
         }
         for ask in state.take_seerr_asks() {
             match ask {
