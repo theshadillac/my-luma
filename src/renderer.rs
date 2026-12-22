@@ -1,7 +1,7 @@
 //! A small GLES2-compatible GPU painter. Rust owns vector glyphs and the draw list;
 //! SDL only supplies the context. No browser, LVGL or Qt runtime.
 use crate::{
-    font::Font,
+    font::{self, Font},
     raster::{Size, Viewport},
     state::Rect,
     vector,
@@ -105,6 +105,9 @@ struct TextKey {
     // Logical size, tracking, line height, available width and height.
     layout: [u32; 5],
     flags: u8,
+    // The letters' outline detail class (font::detail_class): one run is built per drawn size
+    // (B229, from Splendid 85a6ce8).
+    detail: u16,
 }
 
 struct TextRun {
@@ -339,7 +342,8 @@ pub struct Renderer {
     font_directory: PathBuf,
     fonts: HashMap<u16, Font>,
     failed_fonts: HashSet<u16>,
-    glyphs: HashMap<(char, u16), Glyph>,
+    // By character, font id and outline detail class.
+    glyphs: HashMap<(char, u16, u16), Glyph>,
     text_runs: HashMap<TextKey, TextRun>,
     textures: HashMap<String, Option<Texture>>,
     /// Downloaded pictures that failed to decode and were deleted, and when: they are tried
@@ -512,11 +516,16 @@ impl Renderer {
         }
     }
 
-    fn glyph(&mut self, c: char, font: u16) -> Result<&[luma_vector_geometry::Vertex], String> {
-        let key = (c, font);
+    fn glyph(
+        &mut self,
+        c: char,
+        font: u16,
+        detail: u16,
+    ) -> Result<&[luma_vector_geometry::Vertex], String> {
+        let key = (c, font, detail);
         if !self.glyphs.contains_key(&key) {
             let started = Instant::now();
-            let geometry = self.fonts[&font].geometry(c)?;
+            let geometry = self.fonts[&font].geometry(c, detail)?;
             self.stats.glyph_ms += started.elapsed().as_secs_f64() * 1000.;
             self.glyphs.insert(
                 key,
@@ -751,15 +760,15 @@ impl Renderer {
     }
 
     fn text(&mut self, text: &str, rect: Rect, style: TextStyle, color: Color, centered: bool) {
-        // Layout remains logical. Reuse the same run geometry at every density;
-        // its shader snaps insertion origins and computes pixel-sized coverage.
+        // Layout remains logical; the shader snaps insertion origins and computes pixel-sized
+        // coverage. Outlines are flattened for the physical size the letters are drawn at, so a
+        // run is built per detail class and never reused at a density that needs another (B229).
         let size_f = style.size;
         let viewport = self.stats.viewport;
+        let physical_size = size_f * viewport.text_scale();
         self.stats.max_logical_font_px = self.stats.max_logical_font_px.max(size_f);
-        self.stats.max_physical_font_px = self
-            .stats
-            .max_physical_font_px
-            .max(size_f * viewport.text_scale());
+        self.stats.max_physical_font_px = self.stats.max_physical_font_px.max(physical_size);
+        let detail = font::detail_class(physical_size);
         let padded = rect.inset(-size_f);
         if padded.x + padded.w < 0.
             || padded.y + padded.h < 0.
@@ -788,6 +797,7 @@ impl Renderer {
             flags: u8::from(style.align_right)
                 | (u8::from(centered) << 1)
                 | (u8::from(self.stats.multisample_samples > 1) << 2),
+            detail,
         };
         if self.text_runs.contains_key(&key) {
             self.submit_text(key, origin, color);
@@ -924,7 +934,7 @@ impl Renderer {
             if self.fonts[&selected].lookup_glyph_index(c) == 0 && !c.is_whitespace() {
                 missing_glyphs += 1;
             }
-            match self.glyph(c, selected) {
+            match self.glyph(c, selected, detail) {
                 Ok(geometry) => {
                     for triangle in geometry.chunks_exact(3) {
                         // True sample coverage needs only the original fill.
