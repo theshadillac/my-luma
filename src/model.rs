@@ -103,6 +103,9 @@ pub struct Input {
 pub struct Inventory {
     pub apps: Vec<App>,
     pub inputs: Vec<Input>,
+    /// Whether webOS Quick Menu (`state::QUICK_MENU_APP`) is installed (fork). It hides itself
+    /// from app lists, so it is never in `apps`.
+    pub quick_menu: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -519,14 +522,18 @@ pub enum QuickKey {
     TvSettings,
     /// Switch wallpaper collections (fork).
     Collections,
+    /// Open webOS Quick Menu, the TV-settings menu the remote's Settings button opens (fork);
+    /// shown only while it is installed.
+    QuickMenu,
 }
 
 impl QuickKey {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Ambient,
         Self::Videos,
         Self::Inputs,
         Self::Collections,
+        Self::QuickMenu,
         Self::TvSettings,
     ];
     /// Stable name kept in preferences.
@@ -537,6 +544,7 @@ impl QuickKey {
             Self::Inputs => "inputs",
             Self::TvSettings => "tv-settings",
             Self::Collections => "collections",
+            Self::QuickMenu => "quick-menu",
         }
     }
     pub fn label_key(self) -> &'static str {
@@ -546,6 +554,7 @@ impl QuickKey {
             Self::Inputs => "inputs",
             Self::TvSettings => "tvSettings",
             Self::Collections => "collections",
+            Self::QuickMenu => "quickMenu",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -555,6 +564,8 @@ impl QuickKey {
             Self::Inputs => "input-hdmi",
             Self::TvSettings => "settings",
             Self::Collections => "grid",
+            // The remote's Settings button, which opens the same menu, carries a gear.
+            Self::QuickMenu => "gear",
         }
     }
 }
@@ -1423,6 +1434,7 @@ pub fn demo_inventory() -> Inventory {
                 device: None,
             },
         ],
+        quick_menu: false,
     };
     // Desktop-only artwork gallery. TV inventory is always read from services.
     for brand in crate::branding::BRANDS {

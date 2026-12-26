@@ -185,6 +185,9 @@ pub const PLXNATIVE_APP: &str = "com.beb.plxnative";
 pub const CLOCK_FLOOR: i64 = 1_797_811_200;
 /// Shex (formerly Plyńuvio), the owner's Plex + Nuvio app; it takes the same launch link as PlxNative.
 pub const PLYNUVIO_APP: &str = "com.theshadillac.plynuvio";
+/// webOS Quick Menu's menu app on webOS 25 and below (Luciano-Gert/webos-quick-menu), a hidden
+/// overlay; launched, it opens its quick menu, as the remote's Settings button does.
+pub const QUICK_MENU_APP: &str = "io.github.lucianogert.quickmenu.panel";
 
 /// Falling weather drawn over Home's wallpaper.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,11 +195,12 @@ pub enum Precipitation {
     Rain,
     Snow,
 }
-const QUICK_TOGGLES: [Target; 5] = [
+const QUICK_TOGGLES: [Target; 6] = [
     Target::QuickToggle(crate::model::QuickKey::Ambient),
     Target::QuickToggle(crate::model::QuickKey::Videos),
     Target::QuickToggle(crate::model::QuickKey::Inputs),
     Target::QuickToggle(crate::model::QuickKey::Collections),
+    Target::QuickToggle(crate::model::QuickKey::QuickMenu),
     Target::QuickToggle(crate::model::QuickKey::TvSettings),
 ];
 /// Changing page (Home, the app drawer, Settings) eases the new page in, in seconds.
@@ -1540,6 +1544,7 @@ impl State {
             .filter(|key| self.preferences.quick_shown(*key))
             .filter(|key| *key != QuickKey::Inputs || !self.input_choices().is_empty())
             .filter(|key| *key != QuickKey::Videos || !self.screensavers.videos.is_empty())
+            .filter(|key| *key != QuickKey::QuickMenu || self.inventory.quick_menu)
             .collect()
     }
 
@@ -2072,6 +2077,7 @@ impl State {
 
     pub fn set_inventory(&mut self, next: Inventory, warning: Option<String>) {
         self.inventory.apps = next.apps;
+        self.inventory.quick_menu = next.quick_menu;
         self.sync_custom_tiles();
         if let Some(warning) = warning {
             self.notify(warning);
@@ -4562,6 +4568,10 @@ impl State {
             QuickKey::TvSettings => {
                 self.close_quick();
                 vec![Effect::Launch("com.palm.app.settings".into())]
+            }
+            QuickKey::QuickMenu => {
+                self.close_quick();
+                vec![Effect::Launch(QUICK_MENU_APP.into())]
             }
             QuickKey::Collections => {
                 self.close_quick();

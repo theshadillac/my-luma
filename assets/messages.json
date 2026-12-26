@@ -2617,6 +2617,23 @@
     "cs": "Nastavení televize",
     "ca": "Configuració del televisor"
   },
+  "quickMenu": {
+    "zh-tw": "Quick Menu",
+    "en": "Quick Menu",
+    "de": "Quick Menu",
+    "es": "Quick Menu",
+    "zh": "Quick Menu",
+    "pt": "Quick Menu",
+    "it": "Quick Menu",
+    "ru": "Quick Menu",
+    "pl": "Quick Menu",
+    "fr": "Quick Menu",
+    "vi": "Quick Menu",
+    "nl": "Quick Menu",
+    "sv": "Quick Menu",
+    "cs": "Quick Menu",
+    "ca": "Quick Menu"
+  },
   "loadingWeather": {
     "zh-tw": "正在載入天氣…",
     "en": "Loading weather…",

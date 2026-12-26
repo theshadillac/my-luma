@@ -564,6 +564,7 @@ fn asset_loading_and_unknown_app_cards_do_not_require_collected_artwork() {
             crate::model::Inventory {
                 apps: vec![App::new("com.example.regional", "Regional App")],
                 inputs: vec![],
+                quick_menu: false,
             },
             None,
         );
@@ -7202,6 +7203,61 @@ fn restart_is_never_offered_for_lume_a_launcher_or_homebrew_channel() {
     for id in ["netflix", "youtube.leanback.v4", "com.webos.app.browser"] {
         assert!(crate::platform::can_restart(id), "{id}");
     }
+}
+
+/// **Quick Menu** (webOS Quick Menu, Luciano-Gert/webos-quick-menu): once that menu is installed,
+/// the quick panel behind the gear has a button that opens it, as the remote's Settings button
+/// does. Lume only launches it; the menu itself changes the TV's settings (owner, 2026-12-26).
+#[test]
+fn the_quick_menu_opens_from_the_quick_panel_once_it_is_installed() {
+    use crate::model::QuickKey;
+    let mut state = ready();
+    assert!(
+        !state.quick_keys().contains(&QuickKey::QuickMenu),
+        "not installed, no button"
+    );
+    state.inventory.quick_menu = true;
+    assert!(state.quick_keys().contains(&QuickKey::QuickMenu));
+    state.open_quick();
+    let scene = scene(&state);
+    assert!(
+        scene
+            .controls
+            .iter()
+            .any(|c| c.target == Target::Quick(QuickKey::QuickMenu))
+    );
+    assert!(scene.draw.iter().any(
+        |draw| matches!(draw, crate::renderer::Draw::Text(value, ..) if value == "Quick Menu")
+    ));
+    state.focus = Target::Quick(QuickKey::QuickMenu);
+    assert_eq!(
+        state.activate(),
+        vec![Effect::Launch(crate::state::QUICK_MENU_APP.into())]
+    );
+    assert!(state.overlay.is_none(), "the panel closes");
+    // Its quick panel switch hides it like the others.
+    state.preferences.toggle_quick(QuickKey::QuickMenu);
+    assert!(!state.quick_keys().contains(&QuickKey::QuickMenu));
+}
+
+/// The Quick Menu app hides itself from app lists (`visible: false`), so Lume's app inventory,
+/// which leaves hidden apps out, notes it separately.
+#[test]
+fn the_app_inventory_notes_the_hidden_quick_menu() {
+    let with = serde_json::json!([
+        {"id": "netflix", "title": "Netflix", "visible": true},
+        {"id": crate::state::QUICK_MENU_APP, "title": "Quick Menu", "visible": false},
+    ]);
+    assert!(crate::platform::quick_menu_listed(&with));
+    assert!(
+        crate::platform::normalize_apps(&with)
+            .unwrap()
+            .iter()
+            .all(|app| app.id != crate::state::QUICK_MENU_APP),
+        "still no tile for it"
+    );
+    let without = serde_json::json!([{"id": "netflix", "title": "Netflix", "visible": true}]);
+    assert!(!crate::platform::quick_menu_listed(&without));
 }
 
 /// **Screensaver videos**: the quick panel offers them once the server's Screensaver library

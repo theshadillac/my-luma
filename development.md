@@ -123,6 +123,11 @@ Quick settings can hide it. A failed read keeps the last list. Choosing a video 
 `{"plex":{"server":<machineIdentifier from /identity>,"ratingKey":…,"action":"play"}}`, so it plays in
 that app over Ambient (Back stops it inside that app; the Home key returns to Luma). Nothing starts on
 its own; with neither app installed, a notice says to install Shex.
+**Quick Menu** in the same panel opens webOS Quick Menu (Luciano-Gert/webos-quick-menu, installed
+separately), the menu its install puts on the remote's Settings button: Lume launches
+`io.github.lucianogert.quickmenu.panel` and nothing more. That app hides itself (`visible: false`), so
+`normalize_apps` still leaves it out of the tiles and `platform::quick_menu_listed` notes it from the
+same listApps read; the button shows only while it is installed, and Settings → Quick settings can hide it.
 
 **A failed settings save is tried again** (B222): the first failure shows "savedError" once; the
 settings as they are then are saved again 30 s later and once more when Luma goes behind an app or

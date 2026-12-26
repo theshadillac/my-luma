@@ -880,10 +880,9 @@ fn recent_call(command: &crate::recents::Command) -> Result<Value, String> {
 }
 
 fn inventory() -> Result<(Inventory, Option<String>), String> {
-    let apps = normalize_apps(&inventory_read(
-        "luna://com.webos.applicationManager/listApps",
-        "apps",
-    )?)?;
+    let raw = inventory_read("luna://com.webos.applicationManager/listApps", "apps")?;
+    let apps = normalize_apps(&raw)?;
+    let quick_menu = quick_menu_listed(&raw);
     let inputs = input_inventory();
     match inputs {
         Ok(inputs) => {
@@ -892,16 +891,34 @@ fn inventory() -> Result<(Inventory, Option<String>), String> {
                 apps.len(),
                 inputs.len()
             );
-            Ok((Inventory { apps, inputs }, None))
+            Ok((
+                Inventory {
+                    apps,
+                    inputs,
+                    quick_menu,
+                },
+                None,
+            ))
         }
         Err(error) => Ok((
             Inventory {
                 apps,
                 inputs: vec![],
+                quick_menu,
             },
             Some(format!("Inputs could not be refreshed: {error}")),
         )),
     }
+}
+
+/// Whether the TV's app list has webOS Quick Menu (`state::QUICK_MENU_APP`, fork). It hides itself
+/// (`visible: false`), so [`normalize_apps`] leaves it out like every hidden app.
+pub fn quick_menu_listed(raw: &Value) -> bool {
+    raw.as_array().is_some_and(|entries| {
+        entries.iter().any(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(crate::state::QUICK_MENU_APP)
+        })
+    })
 }
 
 fn input_inventory() -> Result<Vec<Input>, String> {
