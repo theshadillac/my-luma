@@ -2617,6 +2617,23 @@
     "cs": "Nastavení televize",
     "ca": "Configuració del televisor"
   },
+  "updateOverSsh": {
+    "zh-tw": "透過 SSH 更新",
+    "en": "Update over SSH",
+    "de": "Über SSH aktualisieren",
+    "es": "Actualizar por SSH",
+    "zh": "通过 SSH 更新",
+    "pt": "Atualizar via SSH",
+    "it": "Aggiorna via SSH",
+    "ru": "Обновить через SSH",
+    "pl": "Zaktualizuj przez SSH",
+    "fr": "Mettre à jour via SSH",
+    "vi": "Cập nhật qua SSH",
+    "nl": "Bijwerken via SSH",
+    "sv": "Uppdatera via SSH",
+    "cs": "Aktualizovat přes SSH",
+    "ca": "Actualitza per SSH"
+  },
   "quickMenu": {
     "zh-tw": "Quick Menu",
     "en": "Quick Menu",

@@ -202,3 +202,28 @@ pub(crate) fn stage_splash(system: &impl System, directory: &Path) -> Result<()>
     let bytes = system::read(system, path, 32 * 1024 * 1024)?;
     system::write(system, "/var/lib/luma-home/app/splash.png", &bytes, 0o644)
 }
+
+/// webOS Quick Menu's installed version (Luciano-Gert/webos-quick-menu): its installer copies the
+/// project's VERSION file here, readable by root only from Lume's jail. Lume's App updates only
+/// read it; nothing here changes Quick Menu.
+pub const QUICK_MENU_VERSION: &str = "/var/lib/webos-quick-menu/VERSION";
+
+/// `{"returnValue":true,"version":"x.y.z"}`, or no `version` when Quick Menu isn't installed. A
+/// file that holds anything but a plain three-part version is an error, never passed on.
+pub fn quick_menu_version(system: &impl System) -> Result<Value> {
+    if !system::exists(system, QUICK_MENU_VERSION) {
+        return Ok(json!({"returnValue": true}));
+    }
+    let bytes = system::read(system, QUICK_MENU_VERSION, 32)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| "Quick Menu's VERSION is not text")?
+        .trim();
+    let plain = text.split('.').count() == 3
+        && text.split('.').all(|part| {
+            !part.is_empty() && part.len() <= 9 && part.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    if !plain {
+        return Err("Quick Menu's VERSION is not a plain version".into());
+    }
+    Ok(json!({"returnValue": true, "version": text}))
+}

@@ -911,6 +911,32 @@ fn inventory() -> Result<(Inventory, Option<String>), String> {
     }
 }
 
+/// webOS Quick Menu's installed version, for App updates (fork): the project's VERSION file in
+/// `/var/lib/webos-quick-menu`, which only root can read from Lume's jail, so the helper reads it
+/// through Homebrew Channel's exec (in process when Lume already runs as root, as Home).
+/// `Ok(None)`: not installed. Off the TV, nothing is installed.
+pub fn quick_menu_version() -> Result<Option<String>, String> {
+    #[cfg(all(feature = "webos", unix))]
+    if unsafe { libc::geteuid() } == 0 {
+        return luma_tv_helper::files::quick_menu_version(&luma_tv_helper::system::Tv)
+            .map(|reply| reply["version"].as_str().map(str::to_owned));
+    }
+    #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+    {
+        let command = helper_command("quick-menu-version", &[])?;
+        let reply = crate::luna::call_with_timeout(
+            "luna://org.webosbrew.hbchannel.service/exec",
+            &json!({"command": command}),
+            std::time::Duration::from_secs(20),
+        )
+        .and_then(checked_response)
+        .and_then(|envelope| command_reply(&envelope))?;
+        Ok(reply["version"].as_str().map(str::to_owned))
+    }
+    #[cfg(not(all(feature = "webos", target_os = "linux", target_arch = "arm")))]
+    Ok(None)
+}
+
 /// Whether the TV's app list has webOS Quick Menu (`state::QUICK_MENU_APP`, fork). It hides itself
 /// (`visible: false`), so [`normalize_apps`] leaves it out like every hidden app.
 pub fn quick_menu_listed(raw: &Value) -> bool {

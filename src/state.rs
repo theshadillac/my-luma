@@ -932,13 +932,22 @@ impl State {
         (0..crate::app_updates::SOURCES.len())
             .filter(|&index| {
                 let id = crate::app_updates::SOURCES[index].id;
+                // Quick Menu hides itself from the app list the tiles use.
                 self.inventory.apps.iter().any(|app| app.id == id)
+                    || (id == QUICK_MENU_APP && self.inventory.quick_menu)
             })
             .collect()
     }
 
-    /// The installed version the TV reports for `id`, if known.
+    /// The installed version the TV reports for `id`, if known; for an app watched through a
+    /// version file (Quick Menu), the one its last check read.
     pub fn installed_version(&self, id: &str) -> Option<&str> {
+        use crate::app_updates::{Feed, SOURCES};
+        if let Some(index) = SOURCES.iter().position(|source| source.id == id)
+            && matches!(SOURCES[index].feed, Feed::Version { .. })
+        {
+            return self.app_updates.entries[index].installed.as_deref();
+        }
         self.inventory
             .apps
             .iter()
@@ -977,6 +986,10 @@ impl State {
         let language = self.preferences.language;
         self.dirty = true;
         match response {
+            Response::Installed(id, version) => {
+                self.app_updates.installed(&id, version);
+                false
+            }
             Response::Checked(results) => {
                 let installed: Vec<(String, String)> = self
                     .inventory
@@ -5407,7 +5420,9 @@ impl State {
             }
             Target::AppUpdate(index) => {
                 let source = &crate::app_updates::SOURCES[index];
-                if !self.app_updates.busy()
+                // Quick Menu is updated over SSH; its row only says so.
+                if source.installs()
+                    && !self.app_updates.busy()
                     && let Some(version) = self.app_update_offer(index).map(str::to_owned)
                 {
                     self.app_updates.entries[index].phase =

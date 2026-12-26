@@ -1238,3 +1238,24 @@ fn restart_close_refuses_an_invalid_identifier_without_asking_the_tv() {
     assert!(apps::close(&f, "bad id;reboot").is_err());
     assert!(f.calls().is_empty());
 }
+
+/// webOS Quick Menu's installer copies its project's VERSION file to /var/lib/webos-quick-menu;
+/// Lume's App updates read it (root only there) and accept nothing but a plain version.
+#[test]
+fn quick_menu_version_reads_only_a_plain_version() {
+    let f = Fixture::new();
+    assert_eq!(
+        files::quick_menu_version(&f).unwrap(),
+        json!({"returnValue": true}),
+        "not installed: no version"
+    );
+    f.put(files::QUICK_MENU_VERSION, b"1.4.1\n");
+    assert_eq!(
+        files::quick_menu_version(&f).unwrap(),
+        json!({"returnValue": true, "version": "1.4.1"})
+    );
+    for junk in [&b"1.4"[..], b"v1.4.1", b"1.4.1; reboot", b"", &[b'1'; 100]] {
+        f.put(files::QUICK_MENU_VERSION, junk);
+        assert!(files::quick_menu_version(&f).is_err(), "{junk:?}");
+    }
+}

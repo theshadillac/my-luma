@@ -1,7 +1,9 @@
-//! Updates for other homebrew apps Lume looks after (Płyń, Nuvio Native, Shex). Each app's own
-//! Homebrew Channel manifest is checked once a day; nothing installs until the person chooses
-//! Update, and then Homebrew Channel's installer downloads the package, checks its SHA-256 against
-//! the manifest and installs it. A failed download or checksum never reaches the installer.
+//! Updates for other homebrew apps Lume looks after (Płyń, Nuvio Native, Shex, and webOS Quick
+//! Menu). Each app's own Homebrew Channel manifest is checked once a day; nothing installs until the
+//! person chooses Update, and then Homebrew Channel's installer downloads the package, checks its
+//! SHA-256 against the manifest and installs it. A failed download or checksum never reaches the
+//! installer. Quick Menu has no packages (on webOS 25 it is installed over SSH): Lume only says
+//! when its VERSION file names a newer version.
 
 use crate::update::{Release, newer};
 use serde_json::Value;
@@ -16,40 +18,88 @@ use std::{
 pub struct Source {
     pub id: &'static str,
     pub name: &'static str,
-    /// The app's own Homebrew Channel manifest (webosbrew format).
-    pub manifest: &'static str,
-    /// The only place its packages may be downloaded from (compared without letter case).
-    pub releases: &'static str,
+    pub feed: Feed,
 }
 
-pub const SOURCES: [Source; 3] = [
+/// Where an app's newest version is read.
+pub enum Feed {
+    /// The app's own Homebrew Channel manifest (webosbrew format); its packages may be downloaded
+    /// only from `releases` (compared without letter case), and Lume can install them.
+    Package {
+        manifest: &'static str,
+        releases: &'static str,
+    },
+    /// A file that holds only the newest version. Lume says when it is newer and installs
+    /// nothing. The installed version is not the TV's app version either: `installed` reads it
+    /// at each check.
+    Version {
+        latest: &'static str,
+        installed: fn() -> Result<Option<String>, String>,
+    },
+}
+
+impl Source {
+    /// Whether Lume can install this app's updates itself.
+    pub fn installs(&self) -> bool {
+        matches!(self.feed, Feed::Package { .. })
+    }
+}
+
+pub const SOURCES: [Source; 4] = [
     Source {
         id: "com.beb.plxnative",
         // PlxNative was renamed Płyń; its repository moved to plyn-tv/plyn on 2026-12-20 (B233).
         name: "Płyń",
-        // Each release attaches this manifest; webosbrew's catalogue points at the same file.
-        manifest: "https://github.com/plyn-tv/plyn/releases/latest/download/com.beb.plxnative.manifest.json",
-        releases: "https://github.com/plyn-tv/plyn/releases/",
+        feed: Feed::Package {
+            // Each release attaches this manifest; webosbrew's catalogue points at the same file.
+            manifest: "https://github.com/plyn-tv/plyn/releases/latest/download/com.beb.plxnative.manifest.json",
+            releases: "https://github.com/plyn-tv/plyn/releases/",
+        },
     },
     Source {
         id: "com.nuvionative.app",
         name: "Nuvio Native",
-        // The project's Homebrew Channel repository (its repo.json lists this manifest).
-        manifest: "https://rofocale11.github.io/nuvio-native/com.nuvionative.app.manifest.json",
-        releases: "https://github.com/rofocale11/nuvio-native/releases/download/",
+        feed: Feed::Package {
+            // The project's Homebrew Channel repository (its repo.json lists this manifest).
+            manifest: "https://rofocale11.github.io/nuvio-native/com.nuvionative.app.manifest.json",
+            releases: "https://github.com/rofocale11/nuvio-native/releases/download/",
+        },
     },
     Source {
         id: "com.theshadillac.plynuvio",
         // Shex, formerly Plyńuvio (renamed 2026-12-22; same app id and repository).
         name: "Shex",
-        // The owner's fork of Nuvio Native; each tagged release attaches this manifest.
-        manifest: "https://github.com/theshadillac/nuvio-native/releases/latest/download/com.theshadillac.plynuvio.manifest.json",
-        releases: "https://github.com/theshadillac/nuvio-native/releases/",
+        feed: Feed::Package {
+            // The owner's fork of Nuvio Native; each tagged release attaches this manifest.
+            manifest: "https://github.com/theshadillac/nuvio-native/releases/latest/download/com.theshadillac.plynuvio.manifest.json",
+            releases: "https://github.com/theshadillac/nuvio-native/releases/",
+        },
+    },
+    Source {
+        // webOS Quick Menu (Luciano-Gert/webos-quick-menu), watched only (owner, 2026-12-26). Its
+        // menu app's own version never changes; the project's VERSION file is the version.
+        id: crate::state::QUICK_MENU_APP,
+        name: "Quick Menu",
+        feed: Feed::Version {
+            latest: "https://raw.githubusercontent.com/Luciano-Gert/webos-quick-menu/main/VERSION",
+            installed: crate::platform::quick_menu_version,
+        },
     },
 ];
 
 pub fn source(id: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|source| source.id == id)
+}
+
+/// A VERSION file's text: one plain three-part version, surrounding whitespace allowed.
+pub fn parse_version_file(bytes: &[u8]) -> Result<String, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "The version file could not be read")?
+        .trim();
+    if crate::update::discovery::version(text).is_none() {
+        return Err("The version file has no valid version".into());
+    }
+    Ok(text.to_owned())
 }
 
 /// How often a running Lume checks, and how soon it tries again after a failed check.
@@ -64,6 +114,13 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// An app's manifest, checked before anything is downloaded: its id, a plain three-part version,
 /// a SHA-256, a sane size, and a package named for that id and version from the app's releases.
 pub fn parse_manifest(source: &Source, manifest: &Value) -> Result<Release, String> {
+    let Feed::Package {
+        manifest: feed,
+        releases,
+    } = source.feed
+    else {
+        return Err("Lume doesn't install this app".into());
+    };
     if manifest["id"] != source.id {
         return Err("The release feed is for a different app".into());
     }
@@ -86,17 +143,14 @@ pub fn parse_manifest(source: &Source, manifest: &Value) -> Result<Release, Stri
     let link = manifest["ipkUrl"].as_str().unwrap_or_default();
     // webosbrew's manifest tool writes a bare file name, resolved next to the manifest.
     let url = if link == file {
-        let base = source
-            .manifest
-            .rsplit_once('/')
-            .map_or("", |(base, _)| base);
+        let base = feed.rsplit_once('/').map_or("", |(base, _)| base);
         format!("{base}/{file}")
     } else {
         link.to_owned()
     };
     let inside = url
-        .get(..source.releases.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(source.releases));
+        .get(..releases.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(releases));
     if !inside
         || !url.ends_with(&format!("/{file}"))
         || url.contains(['?', '#', '\\', ' '])
@@ -138,6 +192,8 @@ impl Phase {
 pub struct Entry {
     /// The version its release feed offers, from the last successful check.
     pub latest: Option<String>,
+    /// For a `Feed::Version` app, the installed version its last check read.
+    pub installed: Option<String>,
     /// Why the last check of this app failed.
     pub error: Option<String>,
     pub phase: Phase,
@@ -150,7 +206,7 @@ pub struct Updates {
     pub enabled: bool,
     pub status: crate::update::Status,
     /// One entry per `SOURCES` item, in that order.
-    pub entries: [Entry; 3],
+    pub entries: [Entry; SOURCES.len()],
     /// Set by Check again; the main loop sends the check.
     pub check_requested: bool,
     pub next_check: Option<Instant>,
@@ -191,6 +247,13 @@ impl Updates {
                     && self.next_check.is_none_or(|next| now >= next)))
     }
 
+    /// A check read the installed version of a `Feed::Version` app (`None`: not installed).
+    pub fn installed(&mut self, id: &str, version: Option<String>) {
+        if let Some(index) = SOURCES.iter().position(|source| source.id == id) {
+            self.entries[index].installed = version;
+        }
+    }
+
     pub fn start_check(&mut self) {
         self.check_requested = false;
         self.status = crate::update::Status::Checking;
@@ -211,6 +274,11 @@ impl Updates {
                 continue;
             };
             let entry = &mut self.entries[index];
+            // The TV's app list can't tell a `Feed::Version` app's version; its check read it.
+            let current = match SOURCES[index].feed {
+                Feed::Package { .. } => installed(&id),
+                Feed::Version { .. } => entry.installed.clone(),
+            };
             match result {
                 Ok(version) => {
                     entry.latest = Some(version.clone());
@@ -219,7 +287,7 @@ impl Updates {
                         entry.phase = Phase::Idle;
                     }
                     let key = format!("{id} {version}");
-                    if installed(&id).is_some_and(|current| newer(&current, &version))
+                    if current.is_some_and(|current| newer(&current, &version))
                         && !self.announced.contains(&key)
                     {
                         self.announced.push(key);
@@ -258,6 +326,8 @@ pub enum Request {
 }
 
 pub enum Response {
+    /// A `Feed::Version` app's installed version, sent just before the `Checked` it belongs to.
+    Installed(String, Option<String>),
     Checked(Vec<(String, Result<String, String>)>),
     Phase(String, Phase),
 }
@@ -287,10 +357,10 @@ fn agent() -> ureq::Agent {
         .new_agent()
 }
 
-fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Release, String> {
+fn download(agent: &ureq::Agent, url: &str, accept: &str) -> Result<Vec<u8>, String> {
     let mut response = agent
-        .get(source.manifest)
-        .header("Accept", "application/json")
+        .get(url)
+        .header("Accept", accept)
         .header("User-Agent", "LumaNative")
         .call()
         .map_err(|_| "The release feed could not be reached")?;
@@ -304,9 +374,25 @@ fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Release, String> {
     if bytes.len() as u64 > MANIFEST_LIMIT {
         return Err("The release feed is too large".into());
     }
+    Ok(bytes)
+}
+
+fn fetch(agent: &ureq::Agent, source: &Source) -> Result<Release, String> {
+    let Feed::Package { manifest, .. } = source.feed else {
+        return Err("Lume doesn't install this app".into());
+    };
+    let bytes = download(agent, manifest, "application/json")?;
     let manifest: Value =
         serde_json::from_slice(&bytes).map_err(|_| "The release feed could not be read")?;
     parse_manifest(source, &manifest)
+}
+
+/// The newest version a source's feed names.
+fn latest(agent: &ureq::Agent, source: &Source) -> Result<String, String> {
+    match source.feed {
+        Feed::Package { .. } => fetch(agent, source).map(|release| release.version),
+        Feed::Version { latest, .. } => parse_version_file(&download(agent, latest, "text/plain")?),
+    }
 }
 
 fn install(
@@ -350,13 +436,26 @@ impl Worker {
                     match (&mode, request) {
                         (Mode::Off, _) => {}
                         (Mode::Live, Request::Check) => {
+                            for source in &SOURCES {
+                                let Feed::Version { installed, .. } = source.feed else {
+                                    continue;
+                                };
+                                // A failed read keeps what the last check read.
+                                match installed() {
+                                    Ok(version) => {
+                                        let _ = responses.send(Response::Installed(
+                                            source.id.to_owned(),
+                                            version,
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        eprintln!("Lume app updates: {}: {error}", source.id);
+                                    }
+                                }
+                            }
                             let results = SOURCES
                                 .iter()
-                                .map(|source| {
-                                    let result =
-                                        fetch(&agent, source).map(|release| release.version);
-                                    (source.id.to_owned(), result)
-                                })
+                                .map(|source| (source.id.to_owned(), latest(&agent, source)))
                                 .collect();
                             if responses.send(Response::Checked(results)).is_err() {
                                 break;
@@ -570,6 +669,60 @@ mod tests {
             sized["ipkSize"] = size;
             assert!(parse_manifest(plx, &sized).is_err());
         }
+    }
+
+    /// webOS Quick Menu has no releases, only a VERSION file on its main branch, and on webOS 25
+    /// it is installed over SSH: Lume watches it and installs nothing.
+    #[test]
+    fn quick_menu_is_watched_from_its_version_file_and_never_installed() {
+        let quick_menu = source(crate::state::QUICK_MENU_APP).unwrap();
+        assert_eq!(quick_menu.name, "Quick Menu");
+        assert!(!quick_menu.installs());
+        assert!(
+            parse_manifest(
+                quick_menu,
+                &manifest(quick_menu.id, "1.4.2", "x_1.4.2_arm.ipk")
+            )
+            .is_err(),
+            "no package is ever taken for it"
+        );
+        assert!(
+            SOURCES
+                .iter()
+                .filter(|other| other.id != quick_menu.id)
+                .all(Source::installs)
+        );
+        assert_eq!(parse_version_file(b"1.4.2\n").unwrap(), "1.4.2");
+        for junk in [&b"1.4"[..], b"v1.4.2", b"<html>", b"", &[b'1'; 100]] {
+            assert!(parse_version_file(junk).is_err(), "{junk:?}");
+        }
+    }
+
+    /// Its installed version comes from the check itself (the TV's app list can't tell it), and
+    /// a newer one is offered and announced like the others.
+    #[test]
+    fn quick_menu_offers_compare_the_version_its_check_read() {
+        let now = Instant::now();
+        let index = SOURCES
+            .iter()
+            .position(|source| source.id == crate::state::QUICK_MENU_APP)
+            .unwrap();
+        let mut updates = Updates::new(true);
+        updates.installed(crate::state::QUICK_MENU_APP, Some("1.4.1".into()));
+        assert_eq!(updates.entries[index].installed.as_deref(), Some("1.4.1"));
+        let none = |_: &str| None;
+        assert_eq!(
+            updates.checked(
+                vec![(
+                    crate::state::QUICK_MENU_APP.to_owned(),
+                    Ok("1.4.2".to_owned())
+                )],
+                none,
+                now
+            ),
+            vec![(index, "1.4.2".to_owned())]
+        );
+        assert_eq!(updates.offer(index, Some("1.4.1")), Some("1.4.2"));
     }
 
     #[test]

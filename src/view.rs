@@ -3878,6 +3878,10 @@ fn app_updates_settings(out: &mut Scene, state: &State, assets: &Assets) {
         let description = ellipsize(assets, &description, text(15.2, 400, 0.), 1000.);
         let value = match (&entry.phase, offer) {
             (Phase::Failed(_), Some(_)) => Some(language.t("updateFailed").to_owned()),
+            // Quick Menu is updated with its own installer over SSH, never from Lume.
+            (Phase::Idle, Some(_)) if !source.installs() => {
+                Some(language.t("updateOverSsh").to_owned())
+            }
             (Phase::Idle, Some(latest)) => {
                 Some(language.format("installUpdate", &[("version", latest)]))
             }

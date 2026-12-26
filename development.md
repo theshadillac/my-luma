@@ -143,6 +143,14 @@ floor now and then at a release.
 App updates check Płyń (formerly PlxNative, `com.beb.plxnative`) at `plyn-tv/plyn` since 1.26 (B233):
 its repository moved on 2026-12-20, and a package served from the old `plxnative/plx-native` name is
 refused.
+App updates also watch **Quick Menu** (webOS Quick Menu) while it is installed, but never install it:
+it has no releases, and on webOS 25 its installer runs over SSH. Its source is an
+`app_updates::Feed::Version`: the newest version is the project's `VERSION` file on `main`
+(raw.githubusercontent.com), and the installed one is the copy its installer keeps in
+`/var/lib/webos-quick-menu/VERSION` (its menu app's own version never changes), read at each check by
+`luma-helper quick-menu-version` through Homebrew Channel's exec (in process when Luma runs as root).
+Both must be plain `x.y.z`. A newer version is announced and badged like the others; its row says
+"Update over SSH" and choosing it does nothing. After updating it, Check again reads the new version.
 Background cards open the same side popup with **Use background** first and **Delete background**
 only for inactive backgrounds. Deletion requires confirmation with **Cancel** focused by default.
 Uploaded images are deleted on the wallpaper worker; bundled assets remain in the package, with

@@ -7004,6 +7004,61 @@ fn app_updates_show_only_for_installed_apps_and_badge_an_offer() {
     );
 }
 
+/// **Quick Menu in App updates** (owner 2026-12-26, option A): once installed, App updates lists
+/// it with the version its check read; a newer one is announced and badged, and its row says it
+/// updates over SSH: choosing it installs nothing.
+#[test]
+fn quick_menu_shows_in_app_updates_and_says_it_updates_over_ssh() {
+    use crate::app_updates::{Response, SOURCES, Updates};
+    use crate::state::{APP_UPDATES_ROW, QUICK_MENU_APP, SYSTEM_SECTION, Subpage};
+    let index = SOURCES
+        .iter()
+        .position(|source| source.id == QUICK_MENU_APP)
+        .unwrap();
+    let mut state = ready();
+    state.app_updates = Updates::new(true);
+    assert!(!state.watched_apps().contains(&index), "not installed");
+    state.inventory.quick_menu = true;
+    assert!(state.watched_apps().contains(&index));
+    assert!(state.app_update_check_due(std::time::Instant::now()));
+    state.app_updates.start_check();
+    state.app_update_response(Response::Installed(
+        QUICK_MENU_APP.into(),
+        Some("1.4.1".into()),
+    ));
+    state.app_update_response(Response::Checked(vec![(
+        QUICK_MENU_APP.into(),
+        Ok("1.4.2".into()),
+    )]));
+    assert_eq!(notice(&state), "Quick Menu 1.4.2 is available");
+    assert_eq!(state.installed_version(QUICK_MENU_APP), Some("1.4.1"));
+    assert_eq!(state.app_update_offer(index), Some("1.4.2"));
+    assert!(state.updates_badge());
+    state.open(2);
+    state.section = SYSTEM_SECTION;
+    state.focus = Target::Setting(APP_UPDATES_ROW);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(Subpage::AppUpdates));
+    state.panel_started = None;
+    let page = texts(&state);
+    for line in [
+        "Quick Menu",
+        "Update over SSH",
+        "Current: 1.4.1 · Latest: 1.4.2",
+    ] {
+        assert!(page.contains(&line.to_owned()), "{line}: {page:?}");
+    }
+    state.focus = Target::AppUpdate(index);
+    assert!(
+        state.activate().is_empty(),
+        "Lume never installs Quick Menu"
+    );
+    assert_eq!(
+        state.app_updates.entries[index].phase,
+        crate::app_updates::Phase::Idle
+    );
+}
+
 #[test]
 fn app_updates_install_only_an_offered_version_and_report_each_step() {
     use crate::app_updates::{Phase, Response};

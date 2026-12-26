@@ -11,7 +11,7 @@ fn run() -> luma_tv_helper::Result<Value> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|s| s == "--help") {
         println!(
-            "luma-helper: home COMMAND [APP_DIR] [HOME_ID] | read-app-icon JSON | sync-splash JSON | uninstall-app ID | close-app ID | tv-input COMMAND [APP_DIR]"
+            "luma-helper: home COMMAND [APP_DIR] [HOME_ID] | read-app-icon JSON | sync-splash JSON | uninstall-app ID | close-app ID | tv-input COMMAND [APP_DIR] | quick-menu-version"
         );
         return Ok(serde_json::json!({"returnValue":true}));
     }
@@ -54,6 +54,11 @@ fn run() -> luma_tv_helper::Result<Value> {
             }
             luma_tv_helper::apps::close(&sys, id)?;
             Ok(serde_json::json!({"returnValue":true}))
+        }
+        // App updates: webOS Quick Menu's installed version (read only).
+        "quick-menu-version" => {
+            luma_tv_helper::system::root(&sys)?;
+            files::quick_menu_version(&sys)
         }
         "home" => home::dispatch(
             &sys,
