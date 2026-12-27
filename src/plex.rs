@@ -141,6 +141,9 @@ pub const DEFAULT_HIDDEN: [&str; 8] = [
 pub const CONTINUE_ID: &str = "lume.continue";
 pub const TOP_RATED: &str = "lume.top-rated";
 pub const MOST_PLAYED: &str = "lume.most-played";
+/// A row with no cards that `PlexClient::rows` adds when the home Plex server didn't answer but
+/// other rows came (B258): the state keeps that server's last rows and asks again soon.
+pub const SERVER_AWAY: &str = "lume.server-away";
 /// The Watchlist tab's rows (in this order unless the user moves them).
 pub const WL_NEW: &str = "watchlist.new";
 pub const WL_TOP_MOVIES: &str = "watchlist.top-movies";
@@ -759,6 +762,9 @@ impl Client {
             if file.exists() {
                 item.poster = Some(file);
             }
+        }
+        if local_error.is_some() {
+            rows.push(row(SERVER_AWAY, "", None, Vec::new()));
         }
         Ok(rows)
     }

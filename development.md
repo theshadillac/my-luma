@@ -209,6 +209,16 @@ The keyboard starts empty; closing it without a name preserves the saved value. 
 it. Preferences are saved when the keyboard closes, including automatic system-keyboard dismissal.
 Back from Greeting restores its Widgets row; App names returns to General. Input name removal
 also uses **Clear name**.
+An app's menu (OK or Menu on an app in the drawer) offers **Rename** after Open and Restart app
+(B191, fork). The typed name replaces the app's own on its tile, in recent apps, notices and the
+delete confirmation, sorts the drawer and is found by search (the app's own name still finds it
+too); `preferences.app_names` keeps it by app id, so it is part of a settings backup. The TV
+keyboard starts empty and has no text field, so Lume shows what is typed above it, under the app's
+own name; an empty entry changes nothing and **Clear name** in the same menu puts the app's own back.
+Spotlight and Watchlist rows (B258, fork): a load that failed, or came without the home Plex server
+(`plex::SERVER_AWAY`), is asked again after 10, 20 and 40 s, then once a minute, only while the tab
+is open; the away server's last rows (Continue watching, the library's) stay until it answers. A
+full load rests for 15 minutes as before.
 Choice checkmarks identify saved values, while the bright row fill identifies only the current focus.
 
 Input icon picker: **Settings → Widgets → Inputs → select input → Icon** opens a
@@ -648,6 +658,9 @@ Do not infer 60 fps from a successful VSync request; measure actual TV pacing an
 out, to find which part of a scene costs GPU time. On an LG webOS 5 TV (Mali-TDVX) the cost
 tracks covered area: a full-screen layer takes about 7 ms at 1080p, and MSAA costs nothing
 measurable.
+Outside profiling, Luma logs `Luma slow:` lines (B197, fork) for a UI-thread pass of 250 ms or more
+(with the page and focus), a settings save of 125 ms or more, and a picture decoded on the UI
+thread in 100 ms or more (`diagnostics::slow_*`). Quicker ones log nothing.
 
 ### Partial redraw
 
@@ -937,7 +950,9 @@ The handoff escapes dollar signs for systemd as well as quoting for the
 exec service's shell, so systemd cannot expand the embedded script before `/bin/sh` runs it.
 The installer locks, stages and re-verifies a root-owned copy, waits for installation completion and
 checks the installed version before reopening Luma. Home takeover refreshes from the new package;
-failed reapplication attempts verified LG Home recovery. Atomic attempt-specific results and a log
+failed reapplication attempts verified LG Home recovery. The installer runs under `umask 077`; the
+staged Home manifest, marker and splash it rewrites are set to exactly 0644 in a 0755 folder
+(`system::write_home_asset`, B240 from lg-luma #543), while state and logs stay private. Atomic attempt-specific results and a log
 persist in `/var/lib/luma-update`. The card displays progress, ignores repeated presses while busy,
 and returns to **Check again** after failure. On restart the installer worker observes an unfinished
 attempt or reports its persisted failure. Desktop and scripted/simulated runs cannot install.

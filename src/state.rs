@@ -386,6 +386,10 @@ pub enum Target {
     InputRename,
     InputIcon,
     InputNameReset,
+    /// An app's menu: type a new name for it (B191).
+    RenameApp,
+    /// An app's menu, with a custom name saved: show the app's own name again (B191).
+    AppNameReset,
     Choice(usize),
     CloseDialog,
     Retry,
@@ -566,6 +570,8 @@ pub enum TextField {
     Name,
     InputName,
     CollectionName,
+    /// A new name for the app in `State::renaming_app` (B191).
+    AppName,
 }
 
 #[derive(Clone, Copy)]
@@ -752,6 +758,9 @@ pub struct State {
     pub keyboard_field: TextField,
     pub greeting_name_draft: String,
     pub input_name: String,
+    /// The app being renamed (B191) and the name typed so far.
+    pub renaming_app: Option<String>,
+    pub app_name_draft: String,
     /// The name typed for a new collection on the TV.
     pub collection_name: String,
     pub recents: crate::recents::Recents,
@@ -853,6 +862,8 @@ impl State {
             greeting_name_draft: String::new(),
             collection_name: String::new(),
             input_name: String::new(),
+            renaming_app: None,
+            app_name_draft: String::new(),
             recents: crate::recents::Recents::default(),
         }
     }
@@ -1741,10 +1752,7 @@ impl State {
     /// The rows showing are missing or stale and none are on the way: load them (once).
     /// `Some(true)` for the Watchlist tab's rows, `Some(false)` for Spotlight's.
     pub fn take_spotlight_load(&mut self) -> Option<bool> {
-        let stale = self
-            .spotlight
-            .loaded
-            .is_none_or(|loaded| loaded.elapsed() > SPOTLIGHT_STALE);
+        let stale = self.spotlight.stale();
         if self.spotlight_tabs()
             && self.spotlight_open
             && self.plex_ready
@@ -1861,7 +1869,11 @@ impl State {
                     && (self.filter == 0
                         || self.filter == 5
                         || app.category == CATEGORIES[self.filter - 1])
-                    && app.title.to_lowercase().contains(&query)
+                    && (app.title.to_lowercase().contains(&query)
+                        || self
+                            .preferences
+                            .app_name(&app.id)
+                            .is_some_and(|name| name.to_lowercase().contains(&query)))
             })
             .collect();
         // Each key is built once per app instead of on every comparison (upstream aa007ba).
@@ -1882,7 +1894,7 @@ impl State {
             (
                 rank,
                 std::cmp::Reverse(usage),
-                app.title.to_lowercase(),
+                self.preferences.app_title(app).to_lowercase(),
                 app.id.as_str(),
             )
         });
@@ -2343,10 +2355,7 @@ impl State {
             self.scroll = 0.;
             self.dirty = true;
         }
-        let stale = self
-            .spotlight
-            .loaded
-            .is_none_or(|loaded| loaded.elapsed() > SPOTLIGHT_STALE);
+        let stale = self.spotlight.stale();
         if spotlight && self.plex_ready && stale && !self.spotlight.loading {
             self.spotlight.loading = true;
             self.spotlight.error = None;
@@ -2545,10 +2554,28 @@ impl State {
 
     /// Rows arrived for the set in `spotlight`; `showing` when they are the ones on screen.
     fn rows_loaded(&mut self, result: Result<Vec<crate::plex::Row>, String>, showing: bool) {
-        self.spotlight.loading = false;
+        // A load answers more than once (again as posters and services arrive): count it once.
+        let first = std::mem::replace(&mut self.spotlight.loading, false);
         self.spotlight.loaded = Some(Instant::now());
         match result {
             Ok(mut rows) => {
+                // B258: with only the home server away, its last rows (Continue watching, the
+                // library's) stay until it answers, and the load is asked again soon.
+                let away = rows.iter().any(|row| row.id == crate::plex::SERVER_AWAY);
+                rows.retain(|row| row.id != crate::plex::SERVER_AWAY);
+                if away {
+                    let kept: Vec<crate::plex::Row> = self
+                        .spotlight
+                        .rows
+                        .iter()
+                        .filter(|old| !rows.iter().any(|new| new.id == old.id))
+                        .cloned()
+                        .collect();
+                    rows.extend(kept);
+                    self.spotlight.failures += u32::from(first);
+                } else {
+                    self.spotlight.failures = 0;
+                }
                 // Details already fetched for the showcase carry over to the new rows.
                 let known: std::collections::HashMap<String, (String, Option<std::path::PathBuf>)> =
                     self.spotlight
@@ -2593,7 +2620,10 @@ impl State {
                     self.focus = self.spotlight_card(row.min(self.spotlight.rows.len()), column);
                 }
             }
-            Err(error) => self.spotlight.error = Some(error),
+            Err(error) => {
+                self.spotlight.error = Some(error);
+                self.spotlight.failures += u32::from(first);
+            }
         }
         self.dirty = true;
     }
@@ -4738,6 +4768,16 @@ impl State {
                 self.dirty = true;
                 return;
             }
+            if self.keyboard_field == TextField::AppName {
+                let length = self.app_name_draft.chars().count();
+                self.app_name_draft.extend(
+                    text.chars()
+                        .filter(|c| !c.is_control())
+                        .take(INPUT_NAME_LIMIT.saturating_sub(length)),
+                );
+                self.dirty = true;
+                return;
+            }
             if self.keyboard_field == TextField::InputName {
                 let length = self.input_name.chars().count();
                 self.input_name.extend(
@@ -4768,6 +4808,8 @@ impl State {
                 self.greeting_name_draft.pop();
             } else if self.keyboard_field == TextField::InputName {
                 self.input_name.pop();
+            } else if self.keyboard_field == TextField::AppName {
+                self.app_name_draft.pop();
             } else if self.keyboard_field == TextField::CollectionName {
                 self.collection_name.pop();
             } else {
@@ -4810,7 +4852,23 @@ impl State {
         if self.keyboard_field == TextField::CollectionName {
             return self.commit_collection_name();
         }
+        if self.keyboard_field == TextField::AppName {
+            return self.commit_app_name();
+        }
         self.commit_input_name()
+    }
+
+    /// Closing the keyboard by any route keeps a typed app name (B191). The TV keyboard can't be
+    /// pre-filled, so an empty entry changes nothing; "Clear name" puts the app's own back.
+    fn commit_app_name(&mut self) -> Vec<Effect> {
+        let name = std::mem::take(&mut self.app_name_draft);
+        let Some(id) = self.renaming_app.take() else {
+            return vec![];
+        };
+        if clean_input_name(&name).is_empty() || !self.preferences.set_app_name(&id, &name) {
+            return vec![];
+        }
+        vec![Effect::Save]
     }
 
     /// A name typed for a new collection: make it (or find the existing one with that name)
@@ -4953,6 +5011,8 @@ impl State {
             self.greeting_name_draft = query;
         } else if self.keyboard_field == TextField::InputName {
             self.input_name = query;
+        } else if self.keyboard_field == TextField::AppName {
+            self.app_name_draft = query;
         } else {
             self.query = query;
             self.scroll = 0.;
@@ -4965,6 +5025,7 @@ impl State {
             TextField::Location => &self.weather.query,
             TextField::Name => &self.greeting_name_draft,
             TextField::InputName => &self.input_name,
+            TextField::AppName => &self.app_name_draft,
             TextField::CollectionName => &self.collection_name,
             TextField::Apps => &self.query,
         }
@@ -4982,6 +5043,9 @@ impl State {
         if field == TextField::CollectionName {
             self.collection_name.clear();
         }
+        if field == TextField::AppName {
+            self.app_name_draft.clear();
+        }
         if cfg!(all(
             feature = "webos",
             target_os = "linux",
@@ -4992,6 +5056,7 @@ impl State {
                 TextField::Location => Target::WeatherQuery,
                 TextField::Name => Target::GreetingName,
                 TextField::InputName => Target::InputRename,
+                TextField::AppName => self.keyboard_return(),
                 TextField::CollectionName => self.focus.clone(),
                 TextField::Apps => Target::Search,
             };
@@ -5021,6 +5086,10 @@ impl State {
             TextField::Location => Target::WeatherSearch,
             TextField::Name => Target::GreetingName,
             TextField::InputName => Target::InputRename,
+            TextField::AppName => self
+                .renaming_app
+                .clone()
+                .map_or_else(|| self.first_content(), Target::App),
             TextField::CollectionName => {
                 Target::Choice(self.collections().len() + self.custom_collections().len())
             }
@@ -5253,6 +5322,29 @@ impl State {
                     let id = id.clone();
                     self.back();
                     return vec![Effect::Restart(id)];
+                }
+            }
+            Target::RenameApp => {
+                if let Some(Overlay::Options { id, .. }) = &self.overlay
+                    && self.inventory.apps.iter().any(|app| &app.id == id)
+                {
+                    let id = id.clone();
+                    self.overlay = None;
+                    self.panel_started = None;
+                    self.focus = Target::App(id.clone());
+                    self.renaming_app = Some(id);
+                    self.open_keyboard(TextField::AppName);
+                }
+            }
+            Target::AppNameReset => {
+                if let Some(Overlay::Options { id, .. }) = &self.overlay {
+                    let id = id.clone();
+                    if self.preferences.set_app_name(&id, "") {
+                        self.overlay = None;
+                        self.panel_started = None;
+                        self.focus = Target::App(id);
+                        return vec![Effect::Save];
+                    }
                 }
             }
             Target::OpenApp if !self.launching => {
@@ -6072,7 +6164,7 @@ impl State {
                     .apps
                     .iter()
                     .find(|app| app.id == id)
-                    .map_or(id.clone(), |app| app.title.clone());
+                    .map_or(id.clone(), |app| self.preferences.app_title(app).to_owned());
                 if index == 0 {
                     if favorites.contains(&id) {
                         favorites.retain(|item| item != &id);
@@ -6160,6 +6252,7 @@ impl State {
                     TextField::Location => self.weather.edit(String::new()),
                     TextField::Name => self.greeting_name_draft.clear(),
                     TextField::InputName => self.input_name.clear(),
+                    TextField::AppName => self.app_name_draft.clear(),
                     TextField::CollectionName => self.collection_name.clear(),
                     TextField::Apps => self.query.clear(),
                 },
@@ -6344,6 +6437,26 @@ pub struct Spotlight {
     pub details_asked: std::collections::HashSet<String>,
     /// The Watchlist's genre rows that are off unless the user turns them on.
     pub default_off: Vec<String>,
+    /// Loads in a row that failed or came without the home server (B258); 0 after a full load.
+    pub failures: u32,
+}
+
+impl Spotlight {
+    /// Whether to load the rows again: none yet, 15 minutes after a full load, or after a failure
+    /// 10, 20 and 40 s, then once a minute (B258; asked only while the tab is open).
+    pub fn stale(&self) -> bool {
+        let Some(loaded) = self.loaded else {
+            return true;
+        };
+        let wait = match self.failures {
+            0 => SPOTLIGHT_STALE,
+            1 => Duration::from_secs(10),
+            2 => Duration::from_secs(20),
+            3 => Duration::from_secs(40),
+            _ => Duration::from_secs(60),
+        };
+        loaded.elapsed() > wait
+    }
 }
 
 /// Where a Spotlight card opens.

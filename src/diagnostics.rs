@@ -1,7 +1,7 @@
 //! Presentation pacing is measured only in forced-redraw profiling mode. Idle
 //! wakeups are not frames, and CPU submission time is not a GPU timestamp.
 use serde::Serialize;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const WARMUP: usize = 10;
 
@@ -79,6 +79,44 @@ fn summarize(samples: &[f64]) -> Option<Timing> {
         mean_ms: sorted.iter().sum::<f64>() / sorted.len() as f64,
         p95_ms: sorted[(sorted.len() * 95).div_ceil(100) - 1],
         max_ms: *sorted.last()?,
+    })
+}
+
+/// A UI-thread pass this long is logged with its page and focus (B197).
+pub const SLOW_PASS: Duration = Duration::from_millis(250);
+/// A settings save this long is logged (B197).
+pub const SLOW_SAVE: Duration = Duration::from_millis(125);
+/// A picture decoded on the UI thread this long is logged (B197): it tells whether decoding on a
+/// worker is ever worth it.
+pub const SLOW_DECODE: Duration = Duration::from_millis(100);
+
+/// B197: the log line for a slow pass of the UI thread, if it was one.
+pub fn slow_pass_line(
+    elapsed: Duration,
+    page: &str,
+    focus: &impl std::fmt::Debug,
+) -> Option<String> {
+    (elapsed >= SLOW_PASS).then(|| {
+        format!(
+            "Luma slow: UI pass {} ms (page {page}, focus {focus:?})",
+            elapsed.as_millis()
+        )
+    })
+}
+
+/// B197: the log line for a slow settings save, if it was one.
+pub fn slow_save_line(elapsed: Duration) -> Option<String> {
+    (elapsed >= SLOW_SAVE)
+        .then(|| format!("Luma slow: settings saved in {} ms", elapsed.as_millis()))
+}
+
+/// B197: the log line for a picture slow to decode on the UI thread, if it was one.
+pub fn slow_decode_line(elapsed: Duration, path: &str) -> Option<String> {
+    (elapsed >= SLOW_DECODE).then(|| {
+        format!(
+            "Luma slow: decoded {path} on the UI thread in {} ms",
+            elapsed.as_millis()
+        )
     })
 }
 

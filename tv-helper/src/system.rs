@@ -285,8 +285,25 @@ pub fn exists(system: &impl System, path: impl AsRef<Path>) -> bool {
     fs::symlink_metadata(system.path(path.as_ref())).is_ok()
 }
 pub fn write(system: &impl System, path: impl AsRef<Path>, bytes: &[u8], mode: u32) -> Result<()> {
+    write_atomic(system, path.as_ref(), bytes, mode, false)
+}
+
+/// Only for the public Home files webOS reads through the bind mount (manifest, marker, splash;
+/// B240, lg-luma #543): their exact 0644 holds even under the in-app updater's `umask 077`, which
+/// still applies to state, logs and every other write.
+pub fn write_home_asset(system: &impl System, path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
+    write_atomic(system, path.as_ref(), bytes, 0o644, true)
+}
+
+fn write_atomic(
+    system: &impl System,
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    public_asset: bool,
+) -> Result<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let destination = system.path(path.as_ref());
+    let destination = system.path(path);
     let name = destination
         .file_name()
         .ok_or("Invalid destination")?
@@ -306,6 +323,12 @@ pub fn write(system: &impl System, path: impl AsRef<Path>, bytes: &[u8], mode: u
     let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
     let result = (|| {
         file.write_all(bytes)?;
+        #[cfg(unix)]
+        if public_asset {
+            use std::os::unix::fs::PermissionsExt;
+            // The exact mode on our own file before the atomic rename, whatever the umask.
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         file.sync_all()?;
         fs::rename(&tmp, &destination)
     })();

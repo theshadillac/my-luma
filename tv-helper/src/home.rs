@@ -623,6 +623,15 @@ impl<'a, S: System> Home<'a, S> {
         self.close_normal()?;
         if method == "manifest" {
             system::mkdir(self.system, STAGE)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                // B240: repair a 0700 staging folder (made under the updater's umask) as well as
+                // a fresh one; webOS reads it through the bind mount.
+                fs::File::open(self.system.path(Path::new(STAGE)))
+                    .and_then(|dir| dir.set_permissions(fs::Permissions::from_mode(0o755)))
+                    .map_err(|e| format!("Cannot set Home directory permissions: {e}"))?;
+            }
             let mut links = vec![
                 "luma".to_owned(),
                 "assets".into(),
@@ -660,12 +669,13 @@ impl<'a, S: System> Home<'a, S> {
             manifest["title"] = json!("Home");
             manifest["visible"] = json!(false);
             manifest["appCategory"] = json!(["home"]);
-            system::write_json(self.system, format!("{STAGE}/appinfo.json"), &manifest)?;
-            system::write(
+            let mut metadata = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+            metadata.push(b'\n');
+            system::write_home_asset(self.system, format!("{STAGE}/appinfo.json"), &metadata)?;
+            system::write_home_asset(
                 self.system,
                 format!("{STAGE}/.luma-home"),
                 format!("{APP}\n").as_bytes(),
-                0o644,
             )?;
         }
         self.install_scripts(&app)?;

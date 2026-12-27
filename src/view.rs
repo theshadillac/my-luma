@@ -714,6 +714,12 @@ pub fn scene_with_pill(
     {
         music_sources_dropdown(&mut out, state, assets, anchor);
     }
+    // The TV's own keyboard has no text field: an app being renamed shows what is typed (B191).
+    if matches!(state.overlay, Some(Overlay::SystemKeyboard))
+        && state.keyboard_field == TextField::AppName
+    {
+        app_rename_field(&mut out, state);
+    }
     if let Some(
         overlay @ (Overlay::Options { .. }
         | Overlay::Delete { .. }
@@ -1220,7 +1226,10 @@ fn inputs_menu(out: &mut Scene, state: &State, assets: &Assets, button: Option<R
                     .apps
                     .iter()
                     .find(|app| &app.id == id)
-                    .map_or_else(|| id.clone(), |app| app.title.clone()),
+                    .map_or_else(
+                        || id.clone(),
+                        |app| state.preferences.app_title(app).to_owned(),
+                    ),
                 None,
             ),
         };
@@ -1408,7 +1417,15 @@ fn tile(
         9. + 12. * depth,
         0.165 + 0.36 * depth,
     );
-    let favorite_color = app_face(out, assets, app, rect, state.preferences.language, 19.2);
+    let favorite_color = app_face(
+        out,
+        assets,
+        app,
+        state.preferences.app_title(app),
+        rect,
+        state.preferences.language,
+        19.2,
+    );
     if pinned {
         favorite_badge(out, assets, rect, favorite_color);
     }
@@ -1455,7 +1472,7 @@ fn tile(
         out.text(
             format!(
                 "{}{}",
-                app.title,
+                state.preferences.app_title(app),
                 if state.filter == 5 {
                     format!(" · {}", state.preferences.language.t("hiddenLabel"))
                 } else {
@@ -1492,10 +1509,12 @@ fn favorite_badge(out: &mut Scene, assets: &Assets, card: Rect, color: Color) {
 
 /// Shared card artwork for Home, Apps and Recents. Curated vectors always take
 /// precedence over installed artwork, with the same relative logo proportions.
+/// `title`: the name Lume shows for the app (a custom one, B191), drawn on faces without a logo.
 fn app_face(
     out: &mut Scene,
     assets: &Assets,
     app: &App,
+    title: &str,
     rect: Rect,
     language: Language,
     radius: f32,
@@ -1546,7 +1565,7 @@ fn app_face(
             true,
         );
     } else if !installed {
-        brand_mark(out, assets, app, rect, language);
+        brand_mark(out, assets, app, title, rect, language);
     }
     favorite_color
 }
@@ -1554,7 +1573,7 @@ fn app_face(
 fn caption_height(state: &State, assets: &Assets, app: &App, width: f32) -> f32 {
     let title = format!(
         "{}{}",
-        app.title,
+        state.preferences.app_title(app),
         if state.filter == 5 {
             format!(" · {}", state.preferences.language.t("hiddenLabel"))
         } else {
@@ -1574,7 +1593,14 @@ fn caption_height(state: &State, assets: &Assets, app: &App, width: f32) -> f32 
     (assets.lines(&title, style, width - 8.) as f32 * style.size * style.line_height).max(58.24)
 }
 
-fn brand_mark(out: &mut Scene, assets: &Assets, app: &App, rect: Rect, language: Language) {
+fn brand_mark(
+    out: &mut Scene,
+    assets: &Assets,
+    app: &App,
+    title: &str,
+    rect: Rect,
+    language: Language,
+) {
     let scale = rect.h / FACE_HEIGHT;
     let rect = Rect::new(
         rect.x / scale,
@@ -1637,9 +1663,9 @@ fn brand_mark(out: &mut Scene, assets: &Assets, app: &App, rect: Rect, language:
                 "homebrew" => ("coffee", language.t("homebrew")),
                 "browser" => ("globe", language.t("browser")),
                 "moonlight" => ("moonlight", "Moonlight"),
-                "gaming" => ("gaming", app.title.as_str()),
-                "custom" => (app.mark, app.title.as_str()),
-                _ => ("generic", app.title.as_str()),
+                "gaming" => ("gaming", title),
+                "custom" => (app.mark, title),
+                _ => ("generic", title),
             };
             let font = if brand == "generic" {
                 text(18.4, 500, -0.035).leading(1.35)
@@ -6301,8 +6327,13 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
     } else {
         crate::platform::can_uninstall(id)
     };
-    // An app's rows: Open, Restart app (where it can be), the favourite and hide toggles, Delete.
-    let app_rows = 3 + usize::from(crate::platform::can_restart(id)) + usize::from(deletable);
+    let renamed = state.preferences.app_name(id).is_some();
+    // An app's rows: Open, Restart app (where it can be), Rename (and Clear name), the favourite
+    // and hide toggles, Delete.
+    let app_rows = 4
+        + usize::from(crate::platform::can_restart(id))
+        + usize::from(renamed)
+        + usize::from(deletable);
     let height = if shortcut {
         176.
     } else if background {
@@ -6330,7 +6361,15 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
         out.image(path, card, 16., false);
         out.border(card, 16., 1., c(0xffffff, 0.086));
     } else if let Some(app) = app.filter(|_| !shortcut) {
-        let favorite_color = app_face(out, assets, app, card, language, 19.2);
+        let favorite_color = app_face(
+            out,
+            assets,
+            app,
+            state.preferences.app_title(app),
+            card,
+            language,
+            19.2,
+        );
         if favorite {
             favorite_badge(out, assets, card, favorite_color);
         }
@@ -6373,6 +6412,10 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
         let mut actions = vec![(Target::OpenApp, language.t("open"))];
         if crate::platform::can_restart(id) {
             actions.push((Target::RestartApp, language.t("restartApp")));
+        }
+        actions.push((Target::RenameApp, language.t("renameInput")));
+        if renamed {
+            actions.push((Target::AppNameReset, language.t("clearName")));
         }
         actions.push((
             Target::Option(0),
@@ -6435,7 +6478,8 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
             assets,
             match &target {
                 Target::OpenApp | Target::TileTest(_) => "arrow",
-                Target::RestartApp => "refresh",
+                Target::RestartApp | Target::AppNameReset => "refresh",
+                Target::RenameApp => "type",
                 Target::UseBackground => "check",
                 Target::Option(0) => {
                     if favorite {
@@ -6593,7 +6637,7 @@ fn delete_confirmation(out: &mut Scene, state: &State, assets: &Assets, id: &str
         .apps
         .iter()
         .find(|app| app.id == id)
-        .map_or(id, |app| app.title.as_str());
+        .map_or(id, |app| state.preferences.app_title(app));
     let body_style = text(20.8, 600, -0.02).leading(1.5);
     let body = language.format(
         if deleting { deleting_key } else { warning_key },
@@ -6681,6 +6725,49 @@ fn delete_confirmation(out: &mut Scene, state: &State, assets: &Assets, id: &str
     }
 }
 
+/// Renaming an app with the TV's own keyboard (B191), which has no text field: what is typed,
+/// under the app's own name, above the keyboard.
+fn app_rename_field(out: &mut Scene, state: &State) {
+    let language = state.preferences.language;
+    let own = state
+        .renaming_app
+        .as_deref()
+        .and_then(|id| state.inventory.apps.iter().find(|app| app.id == id))
+        .map_or("", |app| app.title.as_str());
+    let panel = Rect::new(560., 120., 800., 168.);
+    out.shadow(panel, 27.2, 90., 20., 0.45);
+    out.draw.push(Draw::RoundedGradient(
+        panel,
+        27.2,
+        c(0x34383b, 0.98),
+        c(0x24282d, 1.),
+    ));
+    out.border(panel, 27.2, 1., c(0xffffff, 0.12));
+    out.text(
+        language.t("renameInput"),
+        Rect::new(panel.x + 32., panel.y + 24., 360., 30.),
+        text(22.4, 600, -0.02),
+        c(0xffffff, 0.7),
+        false,
+    );
+    out.text(
+        own,
+        Rect::new(panel.x + 400., panel.y + 24., 368., 30.),
+        text(22.4, 500, -0.02),
+        c(0xffffff, 0.55),
+        false,
+    );
+    let field = Rect::new(panel.x + 24., panel.y + 72., panel.w - 48., 64.);
+    out.shape(field, 20., c(0x171c20, 0.72));
+    out.text(
+        format!("{}|", state.app_name_draft),
+        Rect::new(field.x + 24., field.y + 15., field.w - 48., 34.),
+        text(27.2, 600, -0.02),
+        WHITE,
+        false,
+    );
+}
+
 fn keyboard(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
     let panel = Rect::new(350., 290., 1220., 530.);
@@ -6698,6 +6785,7 @@ fn keyboard(out: &mut Scene, state: &State, assets: &Assets) {
             TextField::Location => language.t("cityPostcode"),
             TextField::Name => language.t("greetingName"),
             TextField::InputName => language.t("inputName"),
+            TextField::AppName => language.t("renameInput"),
             TextField::CollectionName => language.t("newCollection"),
             TextField::Apps => language.t("findApp"),
         },

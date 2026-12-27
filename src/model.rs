@@ -792,6 +792,8 @@ pub struct Preferences {
     pub input_modes: BTreeMap<String, InputMode>,
     /// Custom names by input app ID; the TV's port and label stay visible as detail.
     pub input_names: BTreeMap<String, String>,
+    /// Custom names by app ID (B191, fork): shown in place of the app's own title.
+    pub app_names: BTreeMap<String, String>,
     /// Bundled input icon overrides by input app ID; absent means automatic detection.
     pub input_icons: BTreeMap<String, String>,
     #[serde(deserialize_with = "crate::weather::deserialize_enabled")]
@@ -938,6 +940,7 @@ impl Default for Preferences {
             date_format: DateFormat::default(),
             input_modes: BTreeMap::new(),
             input_names: BTreeMap::new(),
+            app_names: BTreeMap::new(),
             input_icons: BTreeMap::new(),
             show_weather: true,
             weather_location: None,
@@ -1116,6 +1119,29 @@ impl Preferences {
         }
     }
 
+    /// An app's custom name, if one is saved (B191).
+    pub fn app_name(&self, id: &str) -> Option<&str> {
+        self.app_names.get(id).map(String::as_str)
+    }
+
+    /// The name Lume shows for `app`: its custom name, otherwise its own title.
+    pub fn app_title<'a>(&'a self, app: &'a App) -> &'a str {
+        self.app_name(&app.id).unwrap_or(&app.title)
+    }
+
+    /// Saves a cleaned app name; an empty one puts the app's own title back.
+    pub fn set_app_name(&mut self, id: &str, name: &str) -> bool {
+        if !valid_app_id(id) {
+            return false;
+        }
+        let name = clean_input_name(name);
+        if name.is_empty() {
+            self.app_names.remove(id).is_some()
+        } else {
+            self.app_names.insert(id.into(), name.clone()) != Some(name)
+        }
+    }
+
     pub fn input_icon(&self, id: &str) -> Option<&'static str> {
         self.input_icons.get(id).and_then(|saved| {
             INPUT_ICONS
@@ -1193,6 +1219,13 @@ impl Preferences {
             .map(|(id, name)| (id, clean_input_name(&name)))
             .filter(|(_, name)| !name.is_empty())
             .take(128)
+            .collect();
+        self.app_names = std::mem::take(&mut self.app_names)
+            .into_iter()
+            .filter(|(id, _)| valid_app_id(id))
+            .map(|(id, name)| (id, clean_input_name(&name)))
+            .filter(|(_, name)| !name.is_empty())
+            .take(256)
             .collect();
     }
 }

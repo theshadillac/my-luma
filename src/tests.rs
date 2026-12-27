@@ -1355,7 +1355,7 @@ fn a_notice_does_not_escape_modal_focus_and_closing_restores_the_app() {
     state.options();
     assert!(controls(&state).iter().all(|c| matches!(
         c.target,
-        Target::OpenApp | Target::RestartApp | Target::Option(_)
+        Target::OpenApp | Target::RestartApp | Target::RenameApp | Target::Option(_)
     )));
     state.focus = Target::Option(1);
     state.direction(Direction::Down, &controls(&state));
@@ -1381,7 +1381,7 @@ fn delete_confirmation_defaults_to_cancel_and_back_restores_side_popup() {
     let popup = popup_scene.modal.unwrap();
     assert!(popup_scene.controls.iter().all(|control| matches!(
         control.target,
-        Target::OpenApp | Target::RestartApp | Target::Option(_)
+        Target::OpenApp | Target::RestartApp | Target::RenameApp | Target::Option(_)
     )));
     assert!(!popup_scene.draw[parent_draw_count..].iter().any(|draw| matches!(draw,
         crate::renderer::Draw::Text(value, rect, ..) if popup.contains(rect.x, rect.y)
@@ -1400,8 +1400,8 @@ fn delete_confirmation_defaults_to_cancel_and_back_restores_side_popup() {
         .collect();
     assert_eq!(
         action_icons.len(),
-        5,
-        "Open, Restart app, favourite, hide, delete"
+        6,
+        "Open, Restart app, Rename, favourite, hide, delete"
     );
     assert!(
         action_icons
@@ -6152,6 +6152,107 @@ fn the_music_controls_sit_under_the_weather_or_behind_a_note() {
     );
 }
 
+/// **B258**: a failed Spotlight load is asked again after 10, 20 and 40 s, then once a minute, but
+/// only while the tab is open; after a good load the rows rest for the usual 15 minutes again.
+#[test]
+fn a_failed_spotlight_load_is_asked_again_soon_while_the_tab_is_open() {
+    use std::time::{Duration, Instant};
+    let ago = |seconds: u64| Some(Instant::now() - Duration::from_secs(seconds));
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.preferences.spotlight_first = true;
+    state.plex_ready = true;
+    state.open_drawer();
+    assert_eq!(state.take_spotlight_load(), Some(false));
+    state.spotlight_loaded(Err("Lume couldn't reach Plex".into()));
+    assert_eq!(state.take_spotlight_load(), None, "not straight away");
+    for wait in [10, 20, 40, 60, 60] {
+        state.spotlight.loaded = ago(wait - 2);
+        assert_eq!(state.take_spotlight_load(), None, "{wait} s: not yet");
+        state.spotlight.loaded = ago(wait + 1);
+        assert_eq!(state.take_spotlight_load(), Some(false), "{wait} s: again");
+        state.spotlight_loaded(Err("Lume couldn't reach Plex".into()));
+    }
+    state.return_home();
+    state.spotlight.loaded = ago(120);
+    assert_eq!(state.take_spotlight_load(), None, "tab closed: no retry");
+    state.open_drawer();
+    assert_eq!(state.take_spotlight_load(), Some(false));
+    state.spotlight_loaded(Ok(vec![crate::plex::Row {
+        id: "recent".into(),
+        title: "Recently added".into(),
+        service: None,
+        items: vec![crate::plex::Item {
+            key: "1".into(),
+            title: "One".into(),
+            ..Default::default()
+        }],
+    }]));
+    state.spotlight.loaded = ago(120);
+    assert_eq!(state.take_spotlight_load(), None, "a good load rests");
+}
+
+/// **B258**: with only the home Plex server away, Discover's rows still come, but the last Continue
+/// watching and library rows stay until the server answers again, and the load is asked again soon.
+#[test]
+fn rows_from_an_away_plex_server_stay_until_it_answers_again() {
+    use std::time::{Duration, Instant};
+    let row = |id: &str, key: &str| crate::plex::Row {
+        id: id.into(),
+        title: id.into(),
+        service: None,
+        items: vec![crate::plex::Item {
+            key: key.into(),
+            title: key.into(),
+            progress: 0.5,
+            ..Default::default()
+        }],
+    };
+    let away = crate::plex::Row {
+        id: crate::plex::SERVER_AWAY.into(),
+        title: String::new(),
+        service: None,
+        items: vec![],
+    };
+    let mut state = ready();
+    state.preferences.spotlight = true;
+    state.preferences.spotlight_first = true;
+    state.plex_ready = true;
+    state.open_drawer();
+    assert_eq!(state.take_spotlight_load(), Some(false));
+    state.spotlight_loaded(Ok(vec![
+        row(crate::plex::CONTINUE_ID, "deck"),
+        row("trending", "old"),
+        row(crate::plex::TOP_RATED, "library"),
+    ]));
+    assert_eq!(state.take_spotlight_load(), None);
+    state.spotlight.loaded = Some(Instant::now() - Duration::from_secs(16 * 60));
+    assert_eq!(state.take_spotlight_load(), Some(false));
+    state.spotlight_loaded(Ok(vec![row("trending", "new"), away.clone()]));
+    let ids: Vec<_> = state.spotlight.rows.iter().map(|r| r.id.as_str()).collect();
+    assert!(ids.contains(&crate::plex::CONTINUE_ID), "{ids:?}");
+    assert!(ids.contains(&crate::plex::TOP_RATED), "{ids:?}");
+    assert!(!ids.contains(&crate::plex::SERVER_AWAY), "{ids:?}");
+    let trending = state
+        .spotlight
+        .rows
+        .iter()
+        .find(|r| r.id == "trending")
+        .unwrap();
+    assert_eq!(trending.items[0].key, "new", "what did come is fresh");
+    state.spotlight.loaded = Some(Instant::now() - Duration::from_secs(11));
+    assert_eq!(state.take_spotlight_load(), Some(false), "asked again soon");
+    // The server answers: its rows are the new ones.
+    state.spotlight_loaded(Ok(vec![
+        row(crate::plex::CONTINUE_ID, "deck2"),
+        row("trending", "new"),
+    ]));
+    let ids: Vec<_> = state.spotlight.rows.iter().map(|r| r.id.as_str()).collect();
+    assert!(!ids.contains(&crate::plex::TOP_RATED), "{ids:?}");
+    state.spotlight.loaded = Some(Instant::now() - Duration::from_secs(120));
+    assert_eq!(state.take_spotlight_load(), None);
+}
+
 #[test]
 fn the_drawer_can_open_on_spotlight() {
     let mut state = ready();
@@ -7212,6 +7313,83 @@ fn a_damaged_settings_file_starts_lume_and_is_kept() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// **B191 Rename app tiles** (owner 2026-12-27): an app's menu offers Rename after Open (and Restart
+/// app); the typed name replaces the app's own wherever Lume shows it and finds it in search. The TV
+/// keyboard can't be pre-filled, so an empty entry changes nothing and "Clear name" puts the app's
+/// own back, as for inputs.
+#[test]
+fn an_app_can_be_renamed_from_its_menu_and_its_own_name_put_back() {
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    state.open(1);
+    state.focus = Target::App("netflix".into());
+    state.options();
+    let targets: Vec<_> = controls(&state).into_iter().map(|c| c.target).collect();
+    assert_eq!(
+        targets[..3],
+        [Target::OpenApp, Target::RestartApp, Target::RenameApp]
+    );
+    assert!(
+        !targets.contains(&Target::AppNameReset),
+        "no custom name yet"
+    );
+    state.focus = Target::RenameApp;
+    assert!(state.activate().is_empty());
+    assert!(state.text_input_active());
+    assert_eq!(state.keyboard_field, crate::state::TextField::AppName);
+    // An empty entry leaves the app's own name.
+    assert!(state.finish_text_input().is_empty());
+    assert_eq!(state.preferences.app_name("netflix"), None);
+    assert_eq!(state.focus, Target::App("netflix".into()));
+    // A typed one is saved and shown.
+    state.options();
+    state.focus = Target::RenameApp;
+    state.activate();
+    state.text("  Movie night ");
+    assert_eq!(state.finish_text_input(), vec![Effect::Save]);
+    assert_eq!(state.preferences.app_name("netflix"), Some("Movie night"));
+    assert_eq!(state.focus, Target::App("netflix".into()));
+    assert!(texts(&state).contains(&"Movie night".to_owned()));
+    assert!(!texts(&state).contains(&"Netflix".to_owned()));
+    // Search finds it by either name.
+    for query in ["movie", "netflix"] {
+        state.query = query.into();
+        assert!(
+            state.apps().iter().any(|app| app.id == "netflix"),
+            "{query}"
+        );
+    }
+    state.query.clear();
+    // Clear name puts the app's own back.
+    state.options();
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|c| c.target == Target::AppNameReset)
+    );
+    state.focus = Target::AppNameReset;
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.app_name("netflix"), None);
+    assert!(texts(&state).contains(&"Netflix".to_owned()));
+}
+
+/// On the TV the system keyboard has no text field of its own: while an app is renamed, Lume
+/// shows what is typed, under the app's own name.
+#[test]
+fn renaming_an_app_with_the_tv_keyboard_shows_what_is_typed() {
+    let mut state = ready();
+    state.open(1);
+    state.focus = Target::App("netflix".into());
+    state.options();
+    state.focus = Target::RenameApp;
+    state.activate();
+    state.overlay = Some(crate::state::Overlay::SystemKeyboard);
+    state.text("Movies");
+    let page = texts(&state);
+    assert!(page.contains(&"Movies|".to_owned()), "{page:?}");
+    assert!(page.contains(&"Netflix".to_owned()), "{page:?}");
+}
+
 /// **Restart app**: an app's hold menu offers it second, after Open; it closes the menu and asks the
 /// platform for one fresh start (the app closed completely, then launched), and nothing else.
 #[test]
@@ -7445,4 +7623,29 @@ fn a_tv_clock_set_before_this_release_is_noted_in_settings_only() {
     assert!(!state.check_clock(at(floor + 86_400)));
     assert!(!state.clock_wrong, "a fixed clock clears it");
     assert!(!shown(&state));
+}
+
+/// **B197**: Lume writes a line to its log for a UI pass of 250 ms or more (with the page and the
+/// focus), a settings save of 125 ms or more, and a picture decoded on the UI thread in 100 ms or
+/// more; quicker ones write nothing.
+#[test]
+fn slow_frames_saves_and_decodes_are_logged() {
+    use crate::diagnostics::{slow_decode_line, slow_pass_line, slow_save_line};
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let focus = Target::App("netflix".into());
+    assert_eq!(slow_pass_line(ms(249), "Home", &focus), None);
+    let line = slow_pass_line(ms(250), "Home", &focus).unwrap();
+    assert!(
+        line.contains("250 ms") && line.contains("Home") && line.contains("netflix"),
+        "{line}"
+    );
+    assert_eq!(slow_save_line(ms(124)), None);
+    assert!(slow_save_line(ms(125)).unwrap().contains("125 ms"));
+    assert_eq!(slow_decode_line(ms(99), "wallpaper.jpg"), None);
+    let line = slow_decode_line(ms(100), "wallpaper.jpg").unwrap();
+    assert!(
+        line.contains("100 ms") && line.contains("wallpaper.jpg"),
+        "{line}"
+    );
 }

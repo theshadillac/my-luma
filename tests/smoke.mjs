@@ -134,30 +134,42 @@ try {
   assert.deepEqual(appOptions.focus, 'OpenApp');
   assert.ok(appOptions.ui_text.includes('Delete app'));
   assert.ok(appOptions.ui_text.includes('Restart app'));
-  // The popup's rows: Open, Restart app, favorite, hide/show, Delete app.
-  const deleteFocused = await scenario('delete-focused', 'apps,down,enter,down,down,down,down');
+  assert.ok(appOptions.ui_text.includes('Rename'));
+  // The popup's rows: Open, Restart app, Rename, favorite, hide/show, Delete app.
+  const deleteFocused = await scenario(
+    'delete-focused',
+    'apps,down,enter,down,down,down,down,down',
+  );
   assert.deepEqual(deleteFocused.focus, { Option: 2 });
   const deleteConfirm = await scenario(
     'delete-confirm',
-    'apps,down,enter,down,down,down,down,enter',
+    'apps,down,enter,down,down,down,down,down,enter',
   );
   assert.deepEqual(deleteConfirm.focus, 'CancelDelete');
   assert.ok(deleteConfirm.ui_text.some((value) => value.includes('uninstall “Netflix”')));
   const deleteCancel = await scenario(
     'delete-cancel',
-    'apps,down,enter,down,down,down,down,enter,enter',
+    'apps,down,enter,down,down,down,down,down,enter,enter',
   );
   assert.deepEqual(deleteCancel.focus, { Option: 2 });
   assert.ok(deleteCancel.apps.includes('netflix'));
-  const hidden = await scenario('apps', 'apps,down,enter,down,down,down,enter');
+  const hidden = await scenario('apps', 'apps,down,enter,down,down,down,down,enter');
   assert.ok(hidden.preferences.hidden.includes('netflix'));
   assert.deepEqual(hidden.focus, { App: 'youtube.leanback.v4' });
   // Reload from disk, find Netflix in Hidden, and restore it.
   const restored = await scenario(
     'restored',
-    'apps,down,up,right,right,right,right,enter,down,enter,down,down,down,enter',
+    'apps,down,up,right,right,right,right,enter,down,enter,down,down,down,down,enter',
   );
   assert.deepEqual(restored.preferences.hidden, []);
+  // B191: Rename in an app's menu; the typed name is saved and shown, and Clear name puts it back.
+  const renamed = await scenario('app-renamed', 'apps,down,enter,down,down,enter,type:Movies,back');
+  assert.equal(renamed.preferences.app_names.netflix, 'Movies');
+  assert.ok(renamed.ui_text.includes('Movies'));
+  const renameMenu = await scenario('app-rename-menu', 'apps,down,enter');
+  assert.ok(renameMenu.ui_text.includes('Clear name'));
+  const unnamed = await scenario('app-unnamed', 'apps,down,enter,down,down,down,enter');
+  assert.deepEqual(unnamed.preferences.app_names, {});
   const searched = await scenario('search', 'apps,type:YouTube,back');
   assert.equal(searched.query, 'YouTube');
   assert.deepEqual(searched.apps, ['youtube.leanback.v4']);

@@ -113,7 +113,15 @@ pub fn render(out: &mut Scene, state: &State, assets: &Assets) {
                 .iter()
                 .find(|app| app.id == entry.app.id)
                 .unwrap_or(&entry.app);
-            app_face(out, assets, app, rect, language, radius);
+            app_face(
+                out,
+                assets,
+                app,
+                state.preferences.app_title(app),
+                rect,
+                language,
+                radius,
+            );
             out.border(
                 rect,
                 radius,

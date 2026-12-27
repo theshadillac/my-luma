@@ -388,8 +388,21 @@ fn check_clock(state: &mut State) {
 
 /// Saves the settings as they are now, for a try owed after a failed save (B222). Quiet: the
 /// failure was already shown once; a retry only logs.
+/// `storage::save`, with a log line when it is slow (B197).
+fn save_preferences(
+    path: &std::path::Path,
+    preferences: &model::Preferences,
+) -> Result<(), String> {
+    let started = Instant::now();
+    let result = storage::save(path, preferences);
+    if let Some(line) = diagnostics::slow_save_line(started.elapsed()) {
+        eprintln!("{line}");
+    }
+    result
+}
+
 fn retry_save(state: &mut State, platform: &Platform, preferences: &std::path::Path, when: &str) {
-    match storage::save(preferences, &state.preferences) {
+    match save_preferences(preferences, &state.preferences) {
         Ok(()) => {
             eprintln!("Luma settings: saved on the retry {when}");
             state.save_retry.saved();
@@ -414,7 +427,7 @@ fn effects(
     for effect in effects {
         match effect {
             Effect::Save => {
-                if let Err(error) = storage::save(preferences, &state.preferences) {
+                if let Err(error) = save_preferences(preferences, &state.preferences) {
                     eprintln!("{error}");
                     state.notify(state.preferences.language.t("savedError"));
                     state.save_retry.failed(Instant::now());
@@ -1293,6 +1306,7 @@ fn run() -> Result<(), String> {
         options.time.unwrap_or_else(OffsetDateTime::now_utc),
     );
     while running {
+        let pass_started = Instant::now();
         if offset_checked.elapsed() >= Duration::from_secs(60) {
             offset_checked = Instant::now();
             if let Some(offset) = system_offset()
@@ -1342,7 +1356,7 @@ fn run() -> Result<(), String> {
                 }
                 wallpapers::Event::Restore(restored) => {
                     state.restore_preferences(*restored);
-                    if let Err(error) = storage::save(&preferences_path, &state.preferences) {
+                    if let Err(error) = save_preferences(&preferences_path, &state.preferences) {
                         eprintln!("{error}");
                         state.notify(state.preferences.language.t("savedError"));
                         state.save_retry.failed(Instant::now());
@@ -1544,7 +1558,7 @@ fn run() -> Result<(), String> {
             if startup_cycle {
                 startup_cycle_pending = false;
             }
-            if cycled && let Err(error) = storage::save(&preferences_path, &state.preferences) {
+            if cycled && let Err(error) = save_preferences(&preferences_path, &state.preferences) {
                 eprintln!("{error}");
             }
         }
@@ -2686,6 +2700,13 @@ fn run() -> Result<(), String> {
         } else {
             100
         };
+        if let Some(line) = diagnostics::slow_pass_line(
+            pass_started.elapsed(),
+            &format!("{:?}", state.page),
+            &state.focus,
+        ) {
+            eprintln!("{line}");
+        }
         queued_event = sdl_events::wait(&mut events, timeout, webos);
         if state.save_retry.due(Instant::now()) {
             retry_save(&mut state, &platform, &preferences_path, "30 s later");

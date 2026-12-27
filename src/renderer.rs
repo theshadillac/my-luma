@@ -1083,6 +1083,9 @@ impl Renderer {
         let entry = self.textures.get_mut(&path).expect("decoded above");
         if loaded {
             self.stats.image_load_ms += started.elapsed().as_secs_f64() * 1000.;
+            if let Some(line) = crate::diagnostics::slow_decode_line(started.elapsed(), &path) {
+                eprintln!("{line}");
+            }
         }
         let Some(texture) = entry else {
             self.stats.missing_images += 1;
