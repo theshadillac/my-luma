@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Apps · Lume</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><img src="luma-mark.svg" alt="" /><span>lume</span></div>
+      </header>
+      <section>
+        <h1>Install an app</h1>
+        <p class="intro">
+          From a link to an .ipk file or a file on this device. You’ll see the app’s name and
+          version before anything installs.
+        </p>
+        <form id="link" class="link">
+          <input
+            id="url"
+            type="text"
+            inputmode="url"
+            maxlength="512"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="https://…/app.ipk"
+            aria-label="Link to an .ipk file"
+          />
+          <button id="get" type="submit">Get</button>
+        </form>
+        <label class="file secondary"
+          ><input id="file" type="file" accept=".ipk" /><span>Choose an .ipk file</span></label
+        >
+        <div id="package" class="package" hidden>
+          <strong id="package-name"></strong>
+          <small id="package-detail"></small>
+          <button id="install" type="button">Install</button>
+        </div>
+        <p id="progress" class="progress" role="status" aria-live="polite"></p>
+      </section>
+      <section>
+        <h2 id="apps-heading">Installed apps</h2>
+        <input
+          id="search"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search"
+          aria-label="Search apps"
+        />
+        <ul id="apps" class="apps" aria-labelledby="apps-heading"></ul>
+        <p id="empty" class="empty" hidden>No apps match.</p>
+      </section>
+      <p id="status" role="status" aria-live="polite"></p>
+      <footer>
+        This page works while the dialog is open on your TV, for up to 10 minutes. Lume, Homebrew
+        Channel and LG’s own apps can’t be replaced or uninstalled here.
+      </footer>
+    </main>
+  </body>
+</html>

@@ -166,6 +166,8 @@ pub const SPOTLIGHT_NUVIO_ROW: usize = 43;
 pub const WATCHLIST_ROWS_ROW: usize = 44;
 /// System row: updates for the other homebrew apps Lume looks after.
 pub const APP_UPDATES_ROW: usize = 45;
+/// System row: the QR code for managing the TV's apps from a phone or computer.
+pub const APP_MANAGER_ROW: usize = 46;
 /// Home: background music, and (when on) when it plays, its level and how it shows.
 pub const MUSIC_ROW: usize = 37;
 pub const MUSIC_WHEN_ROW: usize = 38;
@@ -468,6 +470,8 @@ pub enum Overlay {
     Quick,
     WallpaperUpload,
     TileEditor,
+    /// Settings → System → Manage apps from your phone: the QR code for the page.
+    AppManager,
     BackgroundOptions {
         id: String,
         restore: Target,
@@ -749,6 +753,11 @@ pub struct State {
     pub deleting_wallpaper: Option<String>,
     pub wallpaper_upload: Option<Result<crate::wallpapers::Session, String>>,
     pub tile_editor: Option<Result<crate::companion::Session, String>>,
+    pub app_manager: Option<Result<crate::companion::Session, String>>,
+    /// The phone page's next line, such as the result of an uninstall it asked for.
+    pub app_manager_notice: Option<String>,
+    /// The app the phone page asked to uninstall, until the TV answers.
+    phone_uninstall: Option<String>,
     /// Luma update (Settings → System), driven by the update worker.
     pub update: crate::update::InstallStatus,
     /// Other homebrew apps' updates (System → App updates), driven by their worker.
@@ -854,6 +863,9 @@ impl State {
             deleting_wallpaper: None,
             wallpaper_upload: None,
             tile_editor: None,
+            app_manager: None,
+            app_manager_notice: None,
+            phone_uninstall: None,
             update: crate::update::InstallStatus::default(),
             app_updates: crate::app_updates::Updates::default(),
             panel_started: None,
@@ -3837,7 +3849,7 @@ impl State {
         }
         if matches!(
             self.overlay,
-            Some(Overlay::WallpaperUpload | Overlay::TileEditor)
+            Some(Overlay::WallpaperUpload | Overlay::TileEditor | Overlay::AppManager)
         ) {
             return vec![];
         }
@@ -4671,12 +4683,104 @@ impl State {
         }
     }
 
+    fn app_manager_title(&self, id: &str) -> String {
+        self.inventory
+            .apps
+            .iter()
+            .find(|app| app.id == id)
+            .map_or_else(
+                || id.to_owned(),
+                |app| self.preferences.app_title(app).to_owned(),
+            )
+    }
+
+    /// The installed apps as the phone page lists them, by the names Lume shows.
+    pub fn app_manager_apps(&self) -> Vec<crate::app_manager::Listed> {
+        let mut apps: Vec<_> = self
+            .inventory
+            .apps
+            .iter()
+            .filter(|app| {
+                !app.id.starts_with(crate::model::CUSTOM_TILE_PREFIX)
+                    && !crate::scroll_preview::is_placeholder(&app.id)
+            })
+            .map(|app| crate::app_manager::Listed {
+                id: app.id.clone(),
+                title: self.preferences.app_title(app).to_owned(),
+                version: app.version.clone(),
+                hidden: self.preferences.hidden.contains(&app.id),
+                removable: crate::app_manager::can_manage(&app.id),
+            })
+            .collect();
+        apps.sort_by_cached_key(|app| app.title.to_lowercase());
+        apps
+    }
+
+    /// Carries out what the phone page asked, as the same change made with the remote would.
+    pub fn app_manager_action(&mut self, action: crate::app_manager::Action) -> Vec<Effect> {
+        use crate::app_manager::Action;
+        self.dirty = true;
+        match action {
+            Action::Open(id) if self.inventory.apps.iter().any(|app| app.id == id) => {
+                vec![Effect::Launch(id)]
+            }
+            Action::Hide(id, hidden) if self.inventory.apps.iter().any(|app| app.id == id) => {
+                let title = self.app_manager_title(&id);
+                self.preferences.hidden.retain(|item| item != &id);
+                if hidden {
+                    self.preferences.hidden.push(id);
+                }
+                self.notify(self.preferences.language.format(
+                    if hidden { "appHidden" } else { "appRestored" },
+                    &[("app", &title)],
+                ));
+                if self.filter == 5 && self.hidden_count() == 0 {
+                    self.filter = 0;
+                }
+                self.reconcile_focus();
+                vec![Effect::Save]
+            }
+            Action::Uninstall(id) => {
+                if self.uninstalling.is_some() {
+                    self.app_manager_notice =
+                        Some("Wait for the other uninstall to finish, then try again.".into());
+                    return vec![];
+                }
+                if !crate::app_manager::can_manage(&id)
+                    || !self.inventory.apps.iter().any(|app| app.id == id)
+                {
+                    return vec![];
+                }
+                self.uninstalling = Some(id.clone());
+                self.phone_uninstall = Some(id.clone());
+                vec![Effect::Uninstall(id)]
+            }
+            Action::Installed(_, name) => {
+                self.notify(
+                    self.preferences
+                        .language
+                        .format("appInstalled", &[("app", &name)]),
+                );
+                vec![Effect::Refresh]
+            }
+            _ => vec![],
+        }
+    }
+
     pub fn uninstall_response(&mut self, id: String, result: Result<(), String>) -> Vec<Effect> {
         if self.uninstalling.as_ref() != Some(&id) {
             return vec![];
         }
         self.uninstalling = None;
         self.dirty = true;
+        if self.phone_uninstall.take().as_ref() == Some(&id) {
+            // The page is English, like the rest of the phone pages.
+            let title = self.app_manager_title(&id);
+            self.app_manager_notice = Some(match &result {
+                Ok(()) => format!("{title} was uninstalled."),
+                Err(_) => format!("{title} couldn't be uninstalled."),
+            });
+        }
         if let Err(error) = result {
             eprintln!("Luma uninstall: {error}");
             self.notify(self.preferences.language.t("deleteAppError"));
@@ -5773,6 +5877,13 @@ impl State {
                         return vec![];
                     }
                     5 => return vec![Effect::Quit],
+                    APP_MANAGER_ROW => {
+                        self.app_manager = None;
+                        self.overlay = Some(Overlay::AppManager);
+                        self.focus = Target::CloseDialog;
+                        self.pressed = None;
+                        return vec![];
+                    }
                     APP_UPDATES_ROW => {
                         self.subpage = Some(Subpage::AppUpdates);
                         self.focus = self
@@ -6312,6 +6423,12 @@ impl State {
             if matches!(overlay, Overlay::TileEditor) {
                 self.tile_editor = None;
                 self.focus = Target::TileEditor;
+                self.pressed = None;
+                return vec![];
+            }
+            if matches!(overlay, Overlay::AppManager) {
+                self.app_manager = None;
+                self.focus = Target::Setting(APP_MANAGER_ROW);
                 self.pressed = None;
                 return vec![];
             }

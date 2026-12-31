@@ -101,7 +101,7 @@ async function scenario(name, script, extra = []) {
 function contains(state, key, language) {
   assert.ok(state.ui_text.includes(messages[key][language]), `Missing rendered ${key}/${language}`);
 }
-const picker = 'settings,down,down,down,down,down,down,down,down,enter,down,enter';
+const picker = 'settings,down,down,down,down,down,down,down,down,enter,down,down,enter';
 const weatherPage = 'settings,down,down,down,down,enter,down,down,down,down,enter';
 const inputsPage = 'settings,down,down,down,down,enter,down,down,down,down,down,down,enter';
 const location = `${weatherPage},down,enter`;

@@ -19,7 +19,7 @@ dist/                        Generated ARM IPK, checksum and Homebrew feed
 The launcher is rendered natively, without React, JSX, Vite or a browser runtime. Node/pnpm
 remain build/deployment tools for Sharp, the webOS CLI and formatting/linting. The installed app
 is the Rust executable `luma`, with app ID `com.theshadillac.lume`. The companion pages in
-`assets/wallpaper-upload/` and `assets/tile-editor/` are plain HTML/CSS/JavaScript, embedded in the
+`assets/wallpaper-upload/`, `assets/tile-editor/` and `assets/app-manager/` are plain HTML/CSS/JavaScript, embedded in the
 native executable and served temporarily to the owner's phone or computer; they do not render the
 TV interface.
 
@@ -402,6 +402,37 @@ to loopback rather than the real LAN; `await-upload` waits for the modal's link 
 Verify the QR code, phone drag/zoom, upload,
 TV selection/restart, normal/takeover access, cancellation and timeout on real hardware; desktop
 checks do not establish webOS jail networking permissions or TV/browser behavior.
+
+## Managing apps from a phone or computer
+
+**Settings → System → Manage apps from your phone** (1.30) opens the same QR modal, served by
+`src/app-manager.rs` with `src/companion.rs`: same token, interface choice, Host/Origin checks,
+ten-minute lifetime and invalidation on close, focus loss, hiding or exit. The page is English. It
+polls `apps.json` (the installed apps with the names Lume shows, the install job and a notice line)
+every two seconds, so a session accepts up to 2,048 requests, and it stays open past ten minutes
+while an install runs.
+
+- **Installed apps**: `POST open`, `hide`, `show` and `uninstall` (`{"id"}`) go to the launcher as
+  `app_manager::Action`s and run like the remote's: Launch, the hidden list plus Save, and the
+  ordinary uninstall effect. Uninstall is offered and accepted only where `can_manage` (the
+  launcher's `can_uninstall`) allows it, so never for Lume, Homebrew Channel or `com.webos.`,
+  `com.palm.` or `com.lge.` apps; one uninstall runs at a time and its result comes back to the
+  page as the notice. Opening an app sends Lume to the background, which ends the session.
+- **Installing**: `POST upload` (the raw file, `application/octet-stream`) or `fetch` (`{"url"}`, an
+  http or https link the TV downloads itself, five redirects) writes `incoming.part` in the staging
+  folder `app-manager/` beside the preferences, on the TV's storage rather than in RAM. Packages are
+  limited to 100 MB. `inspect` reads the ar archive's `control.tar.gz` (flate2) for Package,
+  Version and Description and hashes the whole file. A package whose id fails `can_manage` is
+  refused, and otherwise it is renamed to `<sha256>.ipk` and offered as the one ready package; a
+  new one replaces it. Nothing installs until `POST install` names that package's SHA-256. The
+  install then runs on its own thread: the staged file is served once more on a random
+  loopback-only address (never the LAN), Homebrew Channel's `install` downloads it with that
+  `ipkHash`, and Lume waits up to 30 s for `listApps` to report the app. The staged file is deleted
+  afterwards, and a new session empties the folder unless an install is still running.
+`pnpm test:apps` checks the page helpers. Rust tests cover the .ipk reader, the protected ids and the
+routes over loopback, with a fake installer that downloads the loopback copy and checks its hash;
+`await-app-manager` waits for the modal's link in scripted runs. Verify on the TV: an install from a
+link and from a file, an uninstall, and that Open ends the page.
 
 ## Shortcut editing on a phone or computer
 

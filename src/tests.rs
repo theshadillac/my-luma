@@ -1148,7 +1148,7 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.section, crate::state::SYSTEM_SECTION);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::CheckUpdates);
-    for row in [4, 2, 7, 3] {
+    for row in [crate::state::APP_MANAGER_ROW, 4, 2, 7, 3] {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::Setting(row));
     }
@@ -3445,6 +3445,8 @@ fn update_card_shows_both_versions_and_explicitly_starts_installation() {
             state.hit_test(&rendered.controls, x, y),
             Some(Target::InstallUpdate)
         );
+        state.direction(Direction::Down, &rendered.controls);
+        assert_eq!(state.focus, Target::Setting(crate::state::APP_MANAGER_ROW));
         state.direction(Direction::Down, &rendered.controls);
         assert_eq!(state.focus, Target::Setting(4)); // Language, then Reduced motion,
         state.direction(Direction::Down, &rendered.controls);
@@ -7088,16 +7090,21 @@ fn app_updates_show_only_for_installed_apps_and_badge_an_offer() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Setting(APP_UPDATES_ROW));
     state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(crate::state::APP_MANAGER_ROW));
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Setting(4));
-    // The groups below keep their spacing with the new row on top.
+    // The groups below keep their spacing with the new rows on top.
     let system = controls(&state);
     let rect = |target: Target| system.iter().find(|c| c.target == target).unwrap().rect;
     let gap = |above: crate::state::Rect, below: crate::state::Rect| below.y - above.y - above.h;
+    let manager = rect(Target::Setting(crate::state::APP_MANAGER_ROW));
+    assert_eq!(
+        gap(rect(Target::Setting(APP_UPDATES_ROW)), manager),
+        gap(rect(Target::Setting(4)), rect(Target::Setting(2)))
+    );
     assert!(
-        gap(
-            rect(Target::Setting(APP_UPDATES_ROW)),
-            rect(Target::Setting(4))
-        ) > gap(rect(Target::Setting(4)), rect(Target::Setting(2)))
+        gap(manager, rect(Target::Setting(4)))
+            > gap(rect(Target::Setting(4)), rect(Target::Setting(2)))
     );
     assert!(
         gap(rect(Target::Setting(7)), rect(Target::Setting(3)))
@@ -7648,4 +7655,146 @@ fn slow_frames_saves_and_decodes_are_logged() {
         line.contains("100 ms") && line.contains("wallpaper.jpg"),
         "{line}"
     );
+}
+
+/// **Manage apps from your phone** (owner 2026-12-30): Settings → System opens a QR dialog like
+/// the shortcut editor's, first in its own group, and Back returns to the row.
+#[test]
+fn manage_apps_opens_a_qr_dialog_from_system_settings() {
+    use crate::state::{APP_MANAGER_ROW, SYSTEM_SECTION};
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    state.open(2);
+    state.section = SYSTEM_SECTION;
+    state.focus = Target::CheckUpdates;
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(APP_MANAGER_ROW));
+    assert!(texts(&state).contains(&"Manage apps from your phone".to_owned()));
+    // Its own group: a wider gap below it than between Language and Reduced motion.
+    let system = controls(&state);
+    let rect = |target: Target| system.iter().find(|c| c.target == target).unwrap().rect;
+    let gap = |above: crate::state::Rect, below: crate::state::Rect| below.y - above.y - above.h;
+    assert!(
+        gap(
+            rect(Target::Setting(APP_MANAGER_ROW)),
+            rect(Target::Setting(4))
+        ) > gap(rect(Target::Setting(4)), rect(Target::Setting(2)))
+    );
+    assert!(state.activate().is_empty());
+    assert!(matches!(state.overlay, Some(Overlay::AppManager)));
+    assert_eq!(state.focus, Target::CloseDialog);
+    let modal = scene(&state);
+    assert!(modal.modal.is_some());
+    assert_eq!(modal.controls.len(), 1);
+    assert_eq!(modal.controls[0].target, Target::CloseDialog);
+    assert!(texts(&state).contains(&"Preparing your link…".to_owned()));
+    assert!(state.direction(Direction::Up, &modal.controls).is_empty());
+    assert_eq!(state.focus, Target::CloseDialog);
+    state.app_manager = Some(Err("offline".into()));
+    assert!(
+        texts(&state)
+            .iter()
+            .any(|text| text.starts_with("Couldn’t start the app manager"))
+    );
+    state.activate();
+    assert!(state.overlay.is_none());
+    assert!(state.app_manager.is_none());
+    assert_eq!(state.focus, Target::Setting(APP_MANAGER_ROW));
+    assert_eq!(state.section, SYSTEM_SECTION);
+}
+
+/// What the phone page lists, and its requests changing the TV the way the remote would.
+#[test]
+fn the_phone_page_lists_apps_and_its_requests_act_like_the_remote() {
+    use crate::app_manager::Action;
+    let mut state = ready();
+    state.preferences.hidden.push("plex".into());
+    let apps = state.app_manager_apps();
+    let app = |id: &str| apps.iter().find(|app| app.id == id).unwrap();
+    assert!(app("netflix").removable && !app("netflix").hidden);
+    assert!(app("plex").hidden);
+    for id in ["com.webos.app.browser", "org.webosbrew.hbchannel"] {
+        assert!(!app(id).removable, "{id}");
+    }
+    let mut sorted: Vec<_> = apps.iter().map(|app| app.title.to_lowercase()).collect();
+    sorted.sort();
+    assert_eq!(
+        apps.iter()
+            .map(|app| app.title.to_lowercase())
+            .collect::<Vec<_>>(),
+        sorted
+    );
+    // A custom name shows on the page too.
+    state.preferences.set_app_name("netflix", "Films");
+    assert_eq!(
+        state
+            .app_manager_apps()
+            .iter()
+            .find(|app| app.id == "netflix")
+            .unwrap()
+            .title,
+        "Films"
+    );
+
+    assert_eq!(
+        state.app_manager_action(Action::Hide("netflix".into(), true)),
+        vec![Effect::Save]
+    );
+    assert!(state.preferences.hidden.contains(&"netflix".to_owned()));
+    assert_eq!(
+        notice(&state),
+        "Films hidden. You can restore it from Apps."
+    );
+    state.app_manager_action(Action::Hide("netflix".into(), false));
+    assert!(!state.preferences.hidden.contains(&"netflix".to_owned()));
+    assert_eq!(
+        state.app_manager_action(Action::Open("netflix".into())),
+        vec![Effect::Launch("netflix".into())]
+    );
+    assert!(
+        state
+            .app_manager_action(Action::Open("gone".into()))
+            .is_empty()
+    );
+    // LG's own apps and Homebrew Channel are never removed, whatever the page sends.
+    for id in ["com.webos.app.browser", "org.webosbrew.hbchannel"] {
+        assert!(
+            state
+                .app_manager_action(Action::Uninstall(id.into()))
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        state.app_manager_action(Action::Uninstall("netflix".into())),
+        vec![Effect::Uninstall("netflix".into())]
+    );
+    // One at a time: a second request is answered on the page.
+    assert!(
+        state
+            .app_manager_action(Action::Uninstall("amazon".into()))
+            .is_empty()
+    );
+    assert_eq!(
+        state.app_manager_notice.take().as_deref(),
+        Some("Wait for the other uninstall to finish, then try again.")
+    );
+    state.uninstall_response("netflix".into(), Ok(()));
+    assert_eq!(
+        state.app_manager_notice.take().as_deref(),
+        Some("Films was uninstalled.")
+    );
+    assert!(!state.inventory.apps.iter().any(|app| app.id == "netflix"));
+    // An uninstall started with the remote tells the page nothing.
+    state.uninstalling = Some("amazon".into());
+    state.uninstall_response("amazon".into(), Err("busy".into()));
+    assert!(state.app_manager_notice.is_none());
+
+    assert_eq!(
+        state.app_manager_action(Action::Installed(
+            "org.example.app".into(),
+            "Example".into()
+        )),
+        vec![Effect::Refresh]
+    );
+    assert_eq!(notice(&state), "Example installed");
 }

@@ -1,4 +1,6 @@
 mod app_artwork;
+#[path = "app-manager.rs"]
+mod app_manager;
 #[path = "app-updates.rs"]
 mod app_updates;
 #[path = "picture-cache.rs"]
@@ -607,6 +609,7 @@ fn script(
         "await-recents" => vec![],
         "await-upload" => vec![],
         "await-tile-editor" => vec![],
+        "await-app-manager" => vec![],
         "await-app-updates" => vec![],
         _ => return Err(format!("Unknown scripted action: {action}")),
     })
@@ -967,6 +970,16 @@ fn run() -> Result<(), String> {
     let mut wallpaper_service =
         wallpapers::Service::new(&preferences_path, !webos && !options.script.is_empty())?;
     let mut tile_editor_service = tile_editor::Service::new(!webos && !options.script.is_empty())?;
+    // Packages from the phone are staged on the TV's storage beside the preferences, not in RAM.
+    let mut app_manager_service = app_manager::Service::new(
+        !webos && !options.script.is_empty(),
+        preferences_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("app-manager"),
+        app_manager::live_install,
+    )?;
+    let mut app_manager_apps = Vec::new();
     if options.test_extra_apps > 0 {
         eprintln!(
             "Luma scroll preview: explicit {}-app expansion; preferences {}",
@@ -1451,6 +1464,56 @@ fn run() -> Result<(), String> {
                 }
                 _ => {}
             }
+        }
+        let app_manager_open =
+            focused && visible && matches!(state.overlay, Some(Overlay::AppManager));
+        if app_manager_open {
+            let apps = state.app_manager_apps();
+            if apps != app_manager_apps {
+                app_manager_service.set_apps(apps.clone());
+                app_manager_apps = apps;
+            }
+        }
+        app_manager_service.set_active(app_manager_open);
+        while let Ok(event) = app_manager_service.receiver.try_recv() {
+            match event {
+                // Applied even after the dialog closed: the page was already told it happened.
+                app_manager::Event::Action(action) => {
+                    let pending = state.app_manager_action(action);
+                    running &= effects(
+                        pending,
+                        &mut state,
+                        &platform,
+                        &preferences_path,
+                        &weather_service,
+                        &wallpaper_service,
+                        &webhook_service,
+                        &updates,
+                        &app_updates,
+                    );
+                }
+                app_manager::Event::Session(generation, result)
+                    if generation == app_manager_service.generation()
+                        && matches!(state.overlay, Some(Overlay::AppManager)) =>
+                {
+                    if let Err(error) = &result {
+                        eprintln!("Lume app manager: {error}");
+                    }
+                    state.app_manager = Some(result);
+                    state.dirty = true;
+                }
+                app_manager::Event::Ended(generation)
+                    if generation == app_manager_service.generation()
+                        && matches!(state.overlay, Some(Overlay::AppManager)) =>
+                {
+                    state.back();
+                    state.notify(state.preferences.language.t("appManagerEnded"));
+                }
+                _ => {}
+            }
+        }
+        if let Some(notice) = state.app_manager_notice.take() {
+            app_manager_service.notice(notice);
         }
         state.dirty |= assets.artwork.poll();
         if feedback.check() {
@@ -1964,12 +2027,17 @@ fn run() -> Result<(), String> {
                         }
                         if matches!(
                             state.overlay,
-                            Some(Overlay::WallpaperUpload | Overlay::TileEditor)
+                            Some(
+                                Overlay::WallpaperUpload
+                                    | Overlay::TileEditor
+                                    | Overlay::AppManager
+                            )
                         ) {
                             state.back();
                         }
                         wallpaper_service.set_active(false);
                         tile_editor_service.set_active(false, &[]);
+                        app_manager_service.set_active(false);
                         visible = false;
                         focused = false;
                         pointer_motion.reset();
@@ -1988,12 +2056,17 @@ fn run() -> Result<(), String> {
                         if webos {
                             if matches!(
                                 state.overlay,
-                                Some(Overlay::WallpaperUpload | Overlay::TileEditor)
+                                Some(
+                                    Overlay::WallpaperUpload
+                                        | Overlay::TileEditor
+                                        | Overlay::AppManager
+                                )
                             ) {
                                 state.back();
                             }
                             wallpaper_service.set_active(false);
                             tile_editor_service.set_active(false, &[]);
+                            app_manager_service.set_active(false);
                         }
                         focused = false;
                         pointer_motion.reset();
@@ -2315,6 +2388,9 @@ fn run() -> Result<(), String> {
                 running && focused && visible && matches!(state.overlay, Some(Overlay::TileEditor)),
                 &state.preferences.custom_tiles,
             );
+            app_manager_service.set_active(
+                running && focused && visible && matches!(state.overlay, Some(Overlay::AppManager)),
+            );
             if press
                 .as_ref()
                 .is_some_and(|p| !p.held && p.target != state.focus)
@@ -2432,6 +2508,9 @@ fn run() -> Result<(), String> {
                     || (action == "await-tile-editor"
                         && matches!(state.overlay, Some(Overlay::TileEditor))
                         && state.tile_editor.is_none())
+                    || (action == "await-app-manager"
+                        && matches!(state.overlay, Some(Overlay::AppManager))
+                        && state.app_manager.is_none())
                     || (action == "await-app-updates" && state.app_updates.waiting())
             })
             && let Some(action) = options.script.pop_front()
@@ -2460,6 +2539,9 @@ fn run() -> Result<(), String> {
         tile_editor_service.set_active(
             running && focused && visible && matches!(state.overlay, Some(Overlay::TileEditor)),
             &state.preferences.custom_tiles,
+        );
+        app_manager_service.set_active(
+            running && focused && visible && matches!(state.overlay, Some(Overlay::AppManager)),
         );
         // state.loading stays set meanwhile, so focus/relaunch refreshes do not add requests.
         if inventory_retry.is_some_and(|at| Instant::now() >= at) {

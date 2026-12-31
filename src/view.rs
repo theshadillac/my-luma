@@ -4,15 +4,15 @@ use crate::{
     model::{App, BACKGROUNDS, CATEGORIES, ClockStyle, Input, InputMode, detected_input_icon},
     renderer::{Color, Draw, TextStyle, WHITE},
     state::{
-        AMBIENT_ROW, APP_SORTING_ROW, APP_UPDATES_ROW, APPS_COLUMNS, AmbientSpot, BACK_RECENTS_ROW,
-        Control, DAY_NIGHT_ROW, DIM_OTHERS_ROW, DRAWER_TOOLBAR_ROW, GLASS_CLOCK_ROW,
-        HOLIDAY_REMINDERS_ROW, HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT, HOME_STRIP_LEFT,
-        HOME_STRIP_RIGHT, HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP, LANDING_ROW,
-        MORE_APPS_ROW, MUSIC_ROW, Overlay, PIXEL_SHIFT_ROW, POWER_ON_ROW, Page, QUICK_PANEL_ROW,
-        Rect, SPOTLIGHT_FIRST_ROW, SPOTLIGHT_LAYOUT_ROW, SPOTLIGHT_ROW, SPOTLIGHT_ROWS_ROW,
-        SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target, TextField, UI_SOUND_LEVEL_ROW,
-        UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW, WEATHER_EFFECTS_ROW,
-        WIDGETS_SECTION,
+        AMBIENT_ROW, APP_MANAGER_ROW, APP_SORTING_ROW, APP_UPDATES_ROW, APPS_COLUMNS, AmbientSpot,
+        BACK_RECENTS_ROW, Control, DAY_NIGHT_ROW, DIM_OTHERS_ROW, DRAWER_TOOLBAR_ROW,
+        GLASS_CLOCK_ROW, HOLIDAY_REMINDERS_ROW, HOLIDAYS_ROW, HOME_FADE_LEFT, HOME_FADE_RIGHT,
+        HOME_STRIP_LEFT, HOME_STRIP_RIGHT, HOME_TILE_PITCH, HOME_TILE_WIDTH, KEYS, LANDING_DROP,
+        LANDING_ROW, MORE_APPS_ROW, MUSIC_ROW, Overlay, PIXEL_SHIFT_ROW, POWER_ON_ROW, Page,
+        QUICK_PANEL_ROW, Rect, SPOTLIGHT_FIRST_ROW, SPOTLIGHT_LAYOUT_ROW, SPOTLIGHT_ROW,
+        SPOTLIGHT_ROWS_ROW, SYSTEM_SECTION, State, Subpage, TILE_LIFT_ROW, Target, TextField,
+        UI_SOUND_LEVEL_ROW, UI_SOUND_OUTPUT_ROW, UI_SOUNDS_ROW, WALLPAPER_TINT_ROW,
+        WEATHER_EFFECTS_ROW, WIDGETS_SECTION,
     },
     weather::{self, Unit},
 };
@@ -377,6 +377,22 @@ fn wallpaper_upload(out: &mut Scene, state: &State, assets: &Assets) {
     );
 }
 
+fn app_manager(out: &mut Scene, state: &State, assets: &Assets) {
+    companion(
+        out,
+        state,
+        assets,
+        state.app_manager.as_ref(),
+        Companion {
+            title: "manageApps",
+            keep_open: "appManagerKeepOpen",
+            private: "appManagerPrivate",
+            error: "appManagerError",
+            starting: "appManagerStarting",
+        },
+    );
+}
+
 fn tile_editor(out: &mut Scene, state: &State, assets: &Assets) {
     companion(
         out,
@@ -731,6 +747,7 @@ pub fn scene_with_pill(
         | Overlay::Quick
         | Overlay::WallpaperUpload
         | Overlay::TileEditor
+        | Overlay::AppManager
         | Overlay::Seerr { .. }),
     ) = &state.overlay
     {
@@ -796,6 +813,7 @@ pub fn scene_with_pill(
             Overlay::Quick => quick_panel(&mut out, state, assets),
             Overlay::WallpaperUpload => wallpaper_upload(&mut out, state, assets),
             Overlay::TileEditor => tile_editor(&mut out, state, assets),
+            Overlay::AppManager => app_manager(&mut out, state, assets),
             Overlay::Seerr { .. } => seerr_panel(&mut out, state, assets),
             Overlay::SystemKeyboard | Overlay::Recents { .. } => {}
         }
@@ -5566,12 +5584,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     chevron: false,
                 },
             );
-            // App updates leads the list when an app Lume looks after is installed.
+            // App updates leads the list when an app Lume looks after is installed; managing
+            // apps from a phone follows it.
             let app_updates = (!state.watched_apps().is_empty()).then(|| app_updates_value(state));
             let breaks: &[usize] = if app_updates.is_some() {
-                &[1, 4, 6]
+                &[2, 5, 7]
             } else {
-                &[3, 5]
+                &[1, 4, 6]
             };
             for (position, (index, title, icon, value, chevron)) in app_updates
                 .as_ref()
@@ -5586,6 +5605,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 })
                 .into_iter()
                 .chain([
+                    (
+                        APP_MANAGER_ROW,
+                        language.t("manageApps"),
+                        "upload",
+                        None,
+                        true,
+                    ),
                     (
                         4,
                         language.t("language"),

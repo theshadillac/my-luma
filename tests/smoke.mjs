@@ -401,7 +401,7 @@ try {
   assert.equal(clockMedium.preferences.clock_size, 'medium');
   const system = await scenario(
     'system-settings',
-    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down,down,down',
+    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down,down,down,down',
   );
   assert.deepEqual(system.focus, { Setting: 5 });
   assert.ok(system.ui_text.includes('Refresh apps & inputs'));
@@ -409,9 +409,10 @@ try {
   assert.ok(system.ui_text.includes('Quit app'));
   assert.ok(system.ui_text.includes('Text rendering'));
   assert.ok(system.ui_text.includes('Reset icon cache'));
+  assert.ok(system.ui_text.includes('Manage apps from your phone'));
   const resetIcons = await scenario(
     'reset-icon-cache',
-    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down,down,enter',
+    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down,down,down,enter',
   );
   assert.deepEqual(resetIcons.focus, { Setting: 9 });
   assert.deepEqual(resetIcons.preferences, system.preferences);
@@ -468,7 +469,8 @@ try {
   assert.equal(appUpdated.app_updates[0].offer, null);
   assert.ok(appUpdated.ui_text.includes('Updated to 0.10.1'));
   assert.deepEqual(appUpdated.preferences, appUpdates.preferences);
-  const textRenderingRow = 'settings,down,down,down,down,down,down,down,down,right,down,down,down';
+  const textRenderingRow =
+    'settings,down,down,down,down,down,down,down,down,right,down,down,down,down';
   const textRenderingFocus = await scenario('text-rendering-focus', textRenderingRow);
   assert.deepEqual(textRenderingFocus.focus, { Setting: 7 });
   assert.equal(textRenderingFocus.subpage, null);
@@ -552,6 +554,23 @@ try {
   const tileEditorClosed = await scenario('tile-editor-closed', `${tileEditorOpen},back`);
   assert.equal(tileEditorClosed.modal, false);
   assert.equal(tileEditorClosed.focus, 'TileEditor');
+  const appManagerOpen = `settings,down,down,down,down,down,down,down,down,right,down,enter,await-app-manager`;
+  const appManager = await scenario('app-manager', appManagerOpen);
+  assert.equal(appManager.modal, true);
+  assert.equal(appManager.focus, 'CloseDialog');
+  assert.ok(appManager.ui_text.includes('Manage apps from your phone'));
+  assert.ok(appManager.ui_text.includes('Scan this QR code'));
+  assert.ok(
+    appManager.ui_text.some((text) => text.startsWith('Keep this window open while you install')),
+  );
+  assert.ok(
+    appManager.ui_text.some((text) =>
+      /^http:\/\/127\.0\.0\.1:\d+\/[1-9A-HJ-NP-Za-km-z]{8}$/.test(text),
+    ),
+  );
+  const appManagerClosed = await scenario('app-manager-closed', `${appManagerOpen},back`);
+  assert.equal(appManagerClosed.modal, false);
+  assert.deepEqual(appManagerClosed.focus, { Setting: 46 });
   // The exposed card fragments are real pointer targets, including after remote scrolling.
   const edgeFavorites = [
     'netflix',

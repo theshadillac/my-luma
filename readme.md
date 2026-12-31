@@ -128,7 +128,7 @@ https://github.com/ecklf/lg-luma/releases/latest/download/repo.json
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.theshadillac.lume_1.29.0_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.theshadillac.lume_1.30.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -295,6 +295,14 @@ These shortcuts work while Luma is focused. From another app, return to Luma fir
 Turn off **Settings → General → Back button opens Recent apps** if you do not use the switcher;
 Back then only closes dialogs and returns to Home.
 
+### Managing apps from your phone
+
+**Settings → System → Manage apps from your phone** shows a QR code for a page on your phone or
+computer, on the same network. It lists the TV's apps to open, hide or uninstall, and installs an
+.ipk from a link or a file (up to 100 MB) through Homebrew Channel. It shows the app's name, ID and
+version first, and nothing installs until you tap Install. Lume, Homebrew Channel and LG's own apps
+are never replaced or uninstalled from the page.
+
 ### Shortcut tiles
 
 Shortcut tiles sit on Home like apps but send a web request when selected, for example to a Home
@@ -321,7 +329,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.theshadillac.lume_1.29.0_arm.ipk
+dist/com.theshadillac.lume_1.30.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png
