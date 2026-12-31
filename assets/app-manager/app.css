@@ -66,9 +66,37 @@ h2 {
   gap: 8px;
   margin-bottom: 9px;
 }
-.link button {
+.link > button {
   flex: none;
   width: 76px;
+}
+.field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.field input[type='text'] {
+  padding-right: 46px;
+}
+.clear {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 0 2px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: #2a302d;
+  color: #c4c9c5;
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1;
+}
+.clear:hover {
+  background: #353b38;
+  color: #f3f4f2;
 }
 input[type='text'] {
   width: 100%;

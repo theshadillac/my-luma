@@ -1,5 +1,6 @@
 import {
   checkListing,
+  clearable,
   describeInstall,
   filterApps,
   formatSize,
@@ -108,7 +109,13 @@ function renderInstall() {
   }
   element('install').hidden = !ready;
   const working = install.state === 'installing';
-  for (const control of [element('get'), element('url'), element('file'), element('install')]) {
+  for (const control of [
+    element('get'),
+    element('url'),
+    element('clear-url'),
+    element('file'),
+    element('install'),
+  ]) {
     control.disabled = busy || ended || working;
   }
   progress.textContent = describeInstall(install);
@@ -214,6 +221,7 @@ element('install').addEventListener('click', async () => {
   }
 });
 
+clearable(element('url'), element('clear-url'));
 element('search').addEventListener('input', () => renderApps());
 
 async function refresh() {

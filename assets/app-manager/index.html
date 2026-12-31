@@ -21,17 +21,22 @@
           version before anything installs.
         </p>
         <form id="link" class="link">
-          <input
-            id="url"
-            type="text"
-            inputmode="url"
-            maxlength="512"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="https://…/app.ipk"
-            aria-label="Link to an .ipk file"
-          />
+          <span class="field">
+            <input
+              id="url"
+              type="text"
+              inputmode="url"
+              maxlength="512"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="https://…/app.ipk"
+              aria-label="Link to an .ipk file"
+            />
+            <button id="clear-url" class="clear" type="button" aria-label="Clear link" hidden>
+              ×
+            </button>
+          </span>
           <button id="get" type="submit">Get</button>
         </form>
         <label class="file secondary"

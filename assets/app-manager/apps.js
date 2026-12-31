@@ -55,6 +55,21 @@ export function normalizeLink(text) {
   return link && !link.includes('://') ? `https://${link}` : link;
 }
 
+// The × beside a text box: shown while the box has text, and a tap empties it and leaves the
+// box focused for the next entry.
+export function clearable(input, clear) {
+  const update = () => {
+    clear.hidden = !input.value;
+  };
+  input.addEventListener('input', update);
+  clear.addEventListener('click', () => {
+    input.value = '';
+    update();
+    input.focus();
+  });
+  update();
+}
+
 async function send(fetcher, route, init) {
   const response = await fetcher(route, { method: 'POST', ...init });
   const result = await response.json().catch(() => ({}));

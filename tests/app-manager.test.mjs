@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import {
   checkListing,
+  clearable,
   describeInstall,
   filterApps,
   formatSize,
@@ -88,6 +89,41 @@ test('apps are found by name or id, and links and sizes read naturally', () => {
   assert.equal(normalizeLink('  '), '');
   assert.equal(formatSize(2048), '2 KB');
   assert.equal(formatSize(43084792), '41.1 MB');
+});
+
+test('the link box has a clear button that shows only while there is text', async () => {
+  const control = (fields) => ({
+    listeners: {},
+    addEventListener(type, listener) {
+      this.listeners[type] = listener;
+    },
+    ...fields,
+  });
+  const input = control({
+    value: 'github.com/old/app.ipk',
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+  });
+  const clear = control({ hidden: true });
+  clearable(input, clear);
+  assert.equal(clear.hidden, false, 'a link already in the box can be cleared');
+  clear.listeners.click();
+  assert.equal(input.value, '');
+  assert.equal(clear.hidden, true);
+  assert.equal(input.focused, true, 'the box is ready for the next link');
+  input.value = 'h';
+  input.listeners.input();
+  assert.equal(clear.hidden, false);
+  input.value = '';
+  input.listeners.input();
+  assert.equal(clear.hidden, true);
+
+  const html = await readFile(new URL('../assets/app-manager/index.html', import.meta.url), 'utf8');
+  const script = await readFile(new URL('../assets/app-manager/app.js', import.meta.url), 'utf8');
+  assert.match(html, /<button\s+id="clear-url"[^>]*aria-label="Clear link"[^>]*hidden/);
+  assert.match(script, /clearable\(element\('url'\), element\('clear-url'\)\)/);
 });
 
 test('requests carry the session token, and uploads send the raw file', async () => {
