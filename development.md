@@ -429,6 +429,7 @@ while an install runs.
   loopback-only address (never the LAN), Homebrew Channel's `install` downloads it with that
   `ipkHash`, and Lume waits up to 30 s for `listApps` to report the app. The staged file is deleted
   afterwards, and a new session empties the folder unless an install is still running.
+
 `pnpm test:apps` checks the page helpers. Rust tests cover the .ipk reader, the protected ids and the
 routes over loopback, with a fake installer that downloads the loopback copy and checks its hash;
 `await-app-manager` waits for the modal's link in scripted runs. Verify on the TV: an install from a
