@@ -454,7 +454,9 @@ read `dim_others` (on = Strong), and a level chosen writes `dim_others` too, so 
 it as on or off. Tone down bright tiles (`preferences.tone_down_tiles`) lays black over an installed
 icon's card whose lightness (the two backdrop stops' luminance, gamma-encoded) is above
 `app_artwork::TONED_LIGHTNESS` (0.55), bringing it down to that; it lifts off with the selected
-tile's lift.
+tile's lift. The layer keeps its strength through App transparency's fade (1.31.1): over a
+see-through tile it darkens the wallpaper showing through too, so a light wallpaper can't keep the
+tile light.
 
 ## Shortcut editing on a phone or computer
 

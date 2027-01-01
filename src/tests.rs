@@ -4726,6 +4726,20 @@ fn tone_down_bright_tiles_darkens_a_light_card_except_on_the_selected_tile() {
     state.tick();
     let alpha = layer(&state).expect("the light card is darkened");
     assert!((alpha - card([[0xe6, 0xe6, 0xe6]; 2]).tone_down()).abs() < 0.001);
+    // With App transparency the darkening keeps its full strength (it darkens the wallpaper
+    // seen through the tile too): faded with the tile, a light wallpaper kept the tile light
+    // (reported 2027-01-01 at Strong).
+    for level in [
+        crate::model::TileTransparency::Light,
+        crate::model::TileTransparency::Strong,
+    ] {
+        state.preferences.set_tile_transparency(level);
+        let faded = layer(&state).expect("still darkened");
+        assert!(
+            (faded - alpha).abs() < 0.001,
+            "{level:?}: {faded} instead of {alpha}"
+        );
+    }
     // Selected, it shows its true colours.
     state.focus = kodi_target.clone();
     state.tick();

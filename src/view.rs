@@ -1502,6 +1502,7 @@ fn tile(
     );
     // Tone down bright tiles: a light card is darkened to sit with the row, and shows its true
     // colours as it is selected (with the lift, or at once without it).
+    let mut tone_layer = None;
     if state.preferences.tone_down_tiles
         && let Some(darken) = tone_down(assets, app)
     {
@@ -1514,6 +1515,7 @@ fn tile(
         };
         let alpha = darken * (1. - shown);
         if alpha > 0.002 {
+            tone_layer = Some((out.draw.len(), alpha));
             out.shape(rect, 19.2, c(0x000000, alpha));
         }
     }
@@ -1595,6 +1597,14 @@ fn tile(
         && transparency != crate::model::TileTransparency::Off
     {
         out.fade(start, transparency.alpha(), 1.);
+    }
+    // The darkening keeps its strength through the fades above: over a see-through tile it
+    // darkens the wallpaper showing through as well, so a light wallpaper can't keep the tile
+    // light (1.31.1).
+    if let Some((index, alpha)) = tone_layer
+        && let Some(Draw::Shape(_, _, _, color)) = out.draw.get_mut(index)
+    {
+        color[3] = alpha;
     }
 }
 
