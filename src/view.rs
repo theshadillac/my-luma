@@ -296,7 +296,7 @@ impl Scene {
                 | Draw::Image(_, rect, ..)
                 | Draw::TintedImage(_, rect, ..)
                 | Draw::AppImage(_, rect, ..) => rect.y += dy,
-                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) => {}
+                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) | Draw::Gray(_) => {}
             }
         }
     }
@@ -313,7 +313,7 @@ impl Scene {
                 | Draw::Image(_, rect, ..)
                 | Draw::TintedImage(_, rect, ..)
                 | Draw::AppImage(_, rect, ..) => rect.x += dx,
-                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) => {}
+                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) | Draw::Gray(_) => {}
             }
         }
     }
@@ -346,7 +346,7 @@ impl Scene {
                         [brightness, brightness, brightness, alpha],
                     );
                 }
-                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) => {}
+                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) | Draw::Gray(_) => {}
             }
         }
     }
@@ -1469,6 +1469,16 @@ fn tile(
     }
     let start = out.draw.len();
     let focused = state.focus == Target::App(app.id.clone());
+    // App transparency: on Home every tile but the selected one is also drawn in shades of
+    // gray, so the row looks alike and the selected app is the one in colour (1.31.2).
+    let transparency = state.preferences.tile_transparency();
+    let gray = state.page == Page::Home
+        && !focused
+        && state.moving.is_none()
+        && transparency != crate::model::TileTransparency::Off;
+    if gray {
+        out.draw.push(Draw::Gray(true));
+    }
     // The selected tile grows 7% and rises 8 px; its hit area stays put for the pointer.
     let lift = state.tile_lift(&Target::App(app.id.clone()));
     let rect = if lift > 0. {
@@ -1589,7 +1599,6 @@ fn tile(
     }
     // Moving a tile, or on Home with App transparency: every tile but the selected one is
     // translucent, all of them while the focus is elsewhere on Home.
-    let transparency = state.preferences.tile_transparency();
     if state.moving.is_some() && state.moving.as_ref() != Some(&app.id) {
         out.fade(start, 0.48, 1.);
     } else if state.page == Page::Home
@@ -1605,6 +1614,9 @@ fn tile(
         && let Some(Draw::Shape(_, _, _, color)) = out.draw.get_mut(index)
     {
         color[3] = alpha;
+    }
+    if gray {
+        out.draw.push(Draw::Gray(false));
     }
 }
 

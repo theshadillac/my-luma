@@ -4601,6 +4601,69 @@ fn app_transparency_levels_turn_the_rest_of_home_translucent_around_the_selected
 }
 
 #[test]
+fn app_transparency_grays_out_every_app_but_the_selected_one() {
+    use crate::model::TileTransparency;
+    use crate::renderer::Draw;
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    let first = state.first_content();
+    let second = Target::App(state.apps()[1].id.clone());
+    // Which tiles' draws sit between Gray(true) and Gray(false), by the shadow that opens
+    // each tile (its x); and that every Gray(true) is closed again.
+    let grayed = |state: &State| {
+        let scene = scene(state);
+        let mut inside = false;
+        let mut tiles = Vec::new();
+        for draw in &scene.draw {
+            match draw {
+                Draw::Gray(on) => {
+                    assert_ne!(*on, inside, "Gray switches alternate");
+                    inside = *on;
+                }
+                Draw::Shadow(rect, ..) if inside => tiles.push(rect.x),
+                _ => {}
+            }
+        }
+        assert!(!inside, "the last Gray(true) is closed");
+        let x = |target: &Target| {
+            scene
+                .controls
+                .iter()
+                .find(|control| control.target == *target)
+                .unwrap()
+                .rect
+                .x
+        };
+        let near = |target: &Target| tiles.iter().any(|tile| (tile - x(target)).abs() < 30.);
+        (near(&first), near(&second), tiles.len())
+    };
+    state.focus = first.clone();
+    state.tick();
+    assert_eq!(
+        grayed(&state),
+        (false, false, 0),
+        "nothing is grayed with transparency off"
+    );
+    for level in [TileTransparency::Light, TileTransparency::Strong] {
+        state.preferences.set_tile_transparency(level);
+        state.focus = first.clone();
+        state.tick();
+        let (selected, other, count) = grayed(&state);
+        assert!(!selected, "{level:?}: the selected app keeps its colours");
+        assert!(other && count >= 1, "{level:?}: the others are grayed");
+        // Off the app row (here, the settings button), every app is.
+        state.focus = Target::Nav(2);
+        state.tick();
+        let (selected, other, _) = grayed(&state);
+        assert!(selected && other, "{level:?}: all grayed off the row");
+    }
+    // Not in the app drawer.
+    state.open_drawer();
+    state.tick();
+    assert_eq!(grayed(&state).2, 0);
+}
+
+#[test]
 fn settings_from_before_app_transparency_keep_dim_other_apps_as_strong() {
     use crate::model::TileTransparency;
     let (on, whole) = crate::storage::parse(json!({"dim_others": true}).to_string().as_bytes());

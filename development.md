@@ -451,7 +451,11 @@ file that can't be read is logged once and not tried again.
 Settings → Home → App transparency (`preferences.tile_transparency`) replaced the on/off "Dim other
 apps": Off, Light 0.8, Medium 0.64, Strong 0.48 for Home's other tiles; settings from before 1.31
 read `dim_others` (on = Strong), and a level chosen writes `dim_others` too, so an older Lume reads
-it as on or off. Tone down bright tiles (`preferences.tone_down_tiles`) lays black over an installed
+it as on or off. Whenever App transparency is on, Home's other tiles are also drawn in shades of
+gray (1.31.2): the view wraps each in `Draw::Gray(true)`…`Draw::Gray(false)`, the renderer keeps
+`gray` with the clip and fade on each batch and sets `u_gray` in the paint and vector shaders
+(luminance, Rec. 709 weights), and the damage tracker treats it as paint state like a clip, so a
+still gray row redraws nothing. Tone down bright tiles (`preferences.tone_down_tiles`) lays black over an installed
 icon's card whose lightness (the two backdrop stops' luminance, gamma-encoded) is above
 `app_artwork::TONED_LIGHTNESS` (0.55), bringing it down to that; it lifts off with the selected
 tile's lift. The layer keeps its strength through App transparency's fade (1.31.1): over a

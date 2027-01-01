@@ -4,6 +4,8 @@ varying PAINT_PRECISION float v_logical_y;
 varying PAINT_PRECISION float v_logical_x;
 uniform vec4 u_edge_fade;
 uniform vec4 u_edge_fade_x;
+// 1: draw in shades of gray (App transparency's other tiles), 0: in colour.
+uniform float u_gray;
 void main() {
     float edge = 1.0;
     if (u_edge_fade.y > u_edge_fade.x) {
@@ -14,5 +16,7 @@ void main() {
         edge *= smoothstep(u_edge_fade_x.x, u_edge_fade_x.y, v_logical_x);
     if (u_edge_fade_x.w > u_edge_fade_x.z)
         edge *= 1.0 - smoothstep(u_edge_fade_x.z, u_edge_fade_x.w, v_logical_x);
-    gl_FragColor = vec4(v_color.rgb, v_color.a * clamp(v_coverage, 0.0, 1.0) * edge);
+    float luma = dot(v_color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    gl_FragColor = vec4(mix(v_color.rgb, vec3(luma), u_gray),
+        v_color.a * clamp(v_coverage, 0.0, 1.0) * edge);
 }

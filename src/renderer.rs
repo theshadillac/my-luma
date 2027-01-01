@@ -77,6 +77,9 @@ pub enum Draw {
     EdgeFade(Option<[f32; 4]>),
     /// Horizontal counterpart: [left fade-in start, end, right fade-out start, end].
     EdgeFadeX(Option<[f32; 4]>),
+    /// Draws after `Gray(true)` lose their colour (shades of gray by luminance) until
+    /// `Gray(false)`: App transparency's other tiles (1.31.2).
+    Gray(bool),
 }
 
 struct Texture {
@@ -210,6 +213,7 @@ enum BatchKind {
 struct Batch {
     kind: BatchKind,
     clip: Option<Rect>,
+    gray: bool,
     // [top fade-in, top end, bottom start, bottom fade-out, left ×2, right ×2]; 0 = off.
     fade: Option<[f32; 8]>,
 }
@@ -302,7 +306,7 @@ fn profile_skip(command: &Draw) -> bool {
         Draw::RoundedGradient(..) => "gradient",
         Draw::Shadow(..) => "shadow",
         Draw::Text(..) => "text",
-        Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) => return false,
+        Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) | Draw::Gray(_) => return false,
     };
     skip.iter().any(|entry| entry == kind || entry == "all")
 }
@@ -352,6 +356,7 @@ pub struct Renderer {
     clip: Option<Rect>,
     // [top fade-in, top end, bottom start, bottom fade-out, left ×2, right ×2]; 0 = off.
     fade: Option<[f32; 8]>,
+    gray: bool,
     frame: u64,
     stats: RenderStats,
     pub info: GraphicsInfo,
@@ -479,6 +484,7 @@ impl Renderer {
             batches: Vec::new(),
             clip: None,
             fade: None,
+            gray: false,
             frame: 0,
             stats: RenderStats::new(Size::HD),
             info: GraphicsInfo {
@@ -678,6 +684,7 @@ impl Renderer {
             };
             if same_clip
                 && batch.fade == self.fade
+                && batch.gray == self.gray
                 && let BatchKind::Paint {
                     texture: previous,
                     count: batch_count,
@@ -700,6 +707,7 @@ impl Renderer {
             },
             clip: self.clip,
             fade: self.fade,
+            gray: self.gray,
         });
     }
 
@@ -988,6 +996,7 @@ impl Renderer {
                 kind: BatchKind::Text { key, origin, tint },
                 clip: self.clip,
                 fade: self.fade,
+                gray: self.gray,
             });
         }
     }
@@ -1174,6 +1183,7 @@ impl Renderer {
             },
             clip: Some(clip),
             fade: self.fade,
+            gray: self.gray,
         });
     }
 
@@ -1278,6 +1288,7 @@ impl Renderer {
         self.batches.clear();
         self.clip = None;
         self.fade = None;
+        self.gray = false;
         let mut index = 0;
         while index < commands.len() {
             let command = &commands[index];
@@ -1354,6 +1365,7 @@ impl Renderer {
                     self.app_image(image, *rect, *radius, *tint)
                 }
                 Draw::Clip(clip) => self.clip = *clip,
+                Draw::Gray(on) => self.gray = *on,
                 Draw::EdgeFade(fade) => self.set_fade(0, *fade),
                 Draw::EdgeFadeX(fade) => self.set_fade(4, *fade),
             }
@@ -1415,7 +1427,19 @@ impl Renderer {
             gl::ActiveTexture(gl::TEXTURE0);
             let mut paint_bound = false;
             let mut current_fade = None;
+            let mut current_gray = None;
             for batch in &self.batches {
+                if current_gray != Some(batch.gray) {
+                    for program in [self.program, self.vector_program, self.text_program] {
+                        gl::UseProgram(program);
+                        gl::Uniform1f(
+                            gl::GetUniformLocation(program, c"u_gray".as_ptr()),
+                            if batch.gray { 1. } else { 0. },
+                        );
+                    }
+                    current_gray = Some(batch.gray);
+                    paint_bound = false;
+                }
                 if current_fade != Some(batch.fade) {
                     // The same cheap alpha mask applies to shapes, textures,
                     // icons and text; the unmasked wallpaper remains beneath.

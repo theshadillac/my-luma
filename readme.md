@@ -128,7 +128,7 @@ https://github.com/ecklf/lg-luma/releases/latest/download/repo.json
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.theshadillac.lume_1.31.1_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.theshadillac.lume_1.31.2_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -273,7 +273,7 @@ Background itself always shows the wallpapers as they are.
 ### App tiles
 
 **Settings → Home → App transparency** (Off, Light, Medium, Strong) makes Home's other tiles
-see-through around the selected one. **Tone down bright tiles** darkens a tile whose icon has a
+see-through and gray around the selected one, which stays in colour. **Tone down bright tiles** darkens a tile whose icon has a
 light background, such as YouTube TV's, so it sits with the rest of the row; the selected tile
 shows its true colours.
 
@@ -340,7 +340,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.theshadillac.lume_1.31.1_arm.ipk
+dist/com.theshadillac.lume_1.31.2_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

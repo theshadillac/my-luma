@@ -67,6 +67,7 @@ const CLIP_PADDING: f32 = 2.;
 struct PaintState {
     clip: Option<Rect>,
     fade: Option<[f32; 4]>,
+    gray: bool,
 }
 
 impl PaintState {
@@ -74,13 +75,14 @@ impl PaintState {
         match command {
             Draw::Clip(clip) => self.clip = *clip,
             Draw::EdgeFade(fade) => self.fade = *fade,
+            Draw::Gray(on) => self.gray = *on,
             _ => {}
         }
     }
 
     fn accumulate(&mut self, area: &mut Rect, command: &Draw, padding: f32) -> bool {
         self.advance(command);
-        if matches!(command, Draw::Clip(_) | Draw::EdgeFade(_)) {
+        if matches!(command, Draw::Clip(_) | Draw::EdgeFade(_) | Draw::Gray(_)) {
             return true;
         }
         let Some(bounds) = bounds(command) else {
@@ -97,7 +99,9 @@ impl PaintState {
     }
 
     fn matches(&self, other: &Self) -> bool {
-        same(&Draw::Clip(self.clip), &Draw::Clip(other.clip)) && self.fade == other.fade
+        same(&Draw::Clip(self.clip), &Draw::Clip(other.clip))
+            && self.fade == other.fade
+            && self.gray == other.gray
     }
 }
 
@@ -211,7 +215,7 @@ pub fn bounds(command: &Draw) -> Option<Rect> {
             1920.,
             rect.h + 2. * style.size,
         )),
-        Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) => None,
+        Draw::Clip(_) | Draw::EdgeFade(_) | Draw::EdgeFadeX(_) | Draw::Gray(_) => None,
     }
 }
 
@@ -258,6 +262,7 @@ fn same(a: &Draw, b: &Draw) -> bool {
         (Draw::EdgeFade(f1), Draw::EdgeFade(f2)) | (Draw::EdgeFadeX(f1), Draw::EdgeFadeX(f2)) => {
             f1 == f2
         }
+        (Draw::Gray(g1), Draw::Gray(g2)) => g1 == g2,
         _ => false,
     }
 }

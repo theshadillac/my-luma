@@ -279,3 +279,33 @@ fn a_sliding_row_of_many_tiles_leaves_the_static_scene_out_of_the_damage() {
     // Only the sliding row (y 299..401), not the still shape at the bottom.
     assert_eq!((changed.y, changed.h), (299., 102.));
 }
+
+#[test]
+fn gray_tiles_keep_partial_redraw_and_damage_only_the_tiles_that_change() {
+    let gray = |x: f32| vec![Draw::Gray(true), shape(x), Draw::Gray(false)];
+    let row = |grayed: [bool; 3]| {
+        let mut scene = vec![wallpaper()];
+        for (index, on) in grayed.into_iter().enumerate() {
+            let x = 100. + index as f32 * 300.;
+            if on {
+                scene.extend(gray(x));
+            } else {
+                scene.push(shape(x));
+            }
+        }
+        scene
+    };
+    let mut tracker = Tracker::default();
+    tracker.push(&row([false, true, true]));
+    tracker.push(&row([false, true, true]));
+    let still = area(tracker.damage(1));
+    assert!(
+        still.w <= 0. || still.h <= 0.,
+        "an unchanged gray row redraws nothing"
+    );
+    // The selection moves from the first tile to the second: only those two change.
+    tracker.push(&row([true, false, true]));
+    let moved = area(tracker.damage(1));
+    assert!(moved.x >= 98. && moved.x + moved.w <= 502., "{moved:?}");
+    assert!(moved.w > 0. && moved.h > 0.);
+}
