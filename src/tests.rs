@@ -4535,7 +4535,8 @@ fn a_tile_being_left_settles_smoothly_without_bouncing() {
 }
 
 #[test]
-fn dim_other_apps_turns_the_rest_of_home_translucent_around_the_selected_tile() {
+fn app_transparency_levels_turn_the_rest_of_home_translucent_around_the_selected_tile() {
+    use crate::model::TileTransparency;
     use crate::state::DIM_OTHERS_ROW;
     let mut state = ready();
     state.preferences.reduced_motion = true;
@@ -4563,25 +4564,290 @@ fn dim_other_apps_turns_the_rest_of_home_translucent_around_the_selected_tile() 
             .unwrap()
     };
     let solid = shadow_alpha(&state, &second);
-    // Home → Dim other apps.
+    assert_eq!(state.preferences.tile_transparency(), TileTransparency::Off);
+    // Home → App transparency steps through the levels and back to Off; the old "Dim other
+    // apps" follows, so an older Lume reads the same settings as on or off.
+    for (level, alpha) in [
+        (TileTransparency::Light, 0.8),
+        (TileTransparency::Medium, 0.64),
+        (TileTransparency::Strong, 0.48),
+    ] {
+        state.open(2);
+        state.focus = Target::Setting(DIM_OTHERS_ROW);
+        assert_eq!(state.activate(), vec![Effect::Save]);
+        assert_eq!(state.preferences.tile_transparency(), level);
+        assert!(state.preferences.dim_others);
+        state.open(0);
+        state.focus = first.clone();
+        state.tick();
+        // The neighbour fades by the level; the selected tile doesn't.
+        assert!((shadow_alpha(&state, &second) - solid * alpha).abs() < 0.001);
+        assert!(shadow_alpha(&state, &first) > solid);
+        // Off the app row (here, the settings button), every tile is.
+        state.focus = Target::Nav(2);
+        state.tick();
+        assert!((shadow_alpha(&state, &second) - solid * alpha).abs() < 0.001);
+        assert!(shadow_alpha(&state, &first) < solid);
+    }
     state.open(2);
     state.focus = Target::Setting(DIM_OTHERS_ROW);
-    assert_eq!(state.activate(), vec![Effect::Save]);
-    assert!(state.preferences.dim_others);
+    state.activate();
+    assert_eq!(state.preferences.tile_transparency(), TileTransparency::Off);
+    assert!(!state.preferences.dim_others);
     state.open(0);
-    state.focus = first.clone();
+    state.focus = first;
     state.tick();
-    // The neighbour fades; the selected tile doesn't.
-    assert!((shadow_alpha(&state, &second) - solid * 0.48).abs() < 0.001);
-    assert!(shadow_alpha(&state, &first) > solid);
-    // Off the app row (here, the settings button), every tile is dimmed.
-    state.focus = Target::Nav(2);
-    state.tick();
-    assert!((shadow_alpha(&state, &second) - solid * 0.48).abs() < 0.001);
-    assert!(shadow_alpha(&state, &first) < solid);
-    // Turned off, nothing is.
-    state.preferences.dim_others = false;
     assert_eq!(shadow_alpha(&state, &second), solid);
+}
+
+#[test]
+fn settings_from_before_app_transparency_keep_dim_other_apps_as_strong() {
+    use crate::model::TileTransparency;
+    let (on, whole) = crate::storage::parse(json!({"dim_others": true}).to_string().as_bytes());
+    assert!(whole);
+    assert_eq!(on.tile_transparency(), TileTransparency::Strong);
+    let (off, _) = crate::storage::parse(json!({"dim_others": false}).to_string().as_bytes());
+    assert_eq!(off.tile_transparency(), TileTransparency::Off);
+    let (chosen, _) = crate::storage::parse(
+        json!({"dim_others": true, "tile_transparency": "light"})
+            .to_string()
+            .as_bytes(),
+    );
+    assert_eq!(chosen.tile_transparency(), TileTransparency::Light);
+    // New settings default to a blurred backdrop and untouched tiles.
+    let (fresh, _) = crate::storage::parse(b"{}");
+    assert_eq!(fresh.menu_backdrop, crate::model::MenuBackdrop::Blurred);
+    assert!(!fresh.tone_down_tiles);
+}
+
+fn card(backdrop: [[u8; 3]; 2]) -> crate::app_artwork::Artwork {
+    crate::app_artwork::Artwork {
+        key: String::new(),
+        pixels: image::RgbaImage::from_pixel(
+            8,
+            8,
+            image::Rgba([backdrop[0][0], backdrop[0][1], backdrop[0][2], 255]),
+        ),
+        backdrop,
+    }
+}
+
+#[test]
+fn tone_down_brings_light_cards_to_the_rows_lightness_and_leaves_dark_ones() {
+    use crate::app_artwork::TONED_LIGHTNESS;
+    // YouTube TV's light gray card, a white one, a mid one and a dark one.
+    let light = card([[0xe6, 0xe6, 0xe6]; 2]).tone_down();
+    let white = card([[0xff, 0xff, 0xff]; 2]).tone_down();
+    assert!(
+        (light - (1. - TONED_LIGHTNESS / (0xe6 as f32 / 255.))).abs() < 0.01,
+        "{light}"
+    );
+    assert!(white > light && (white - (1. - TONED_LIGHTNESS)).abs() < 0.001);
+    assert!((0.01..0.2).contains(&card([[0xa0, 0xa0, 0xa0]; 2]).tone_down()));
+    assert_eq!(card([[0x8c, 0x8c, 0x8c]; 2]).tone_down(), 0.);
+    assert_eq!(card([[0x14, 0x14, 0x14]; 2]).tone_down(), 0.);
+}
+
+#[test]
+fn tone_down_bright_tiles_darkens_a_light_card_except_on_the_selected_tile() {
+    use crate::state::TONE_DOWN_ROW;
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    state.preferences.tile_lift = false;
+    // Kodi has no card of Lume's own: it shows its installed icon, here on a light card.
+    let kodi = state
+        .inventory
+        .apps
+        .iter()
+        .position(|app| app.id == "org.xbmc.kodi")
+        .unwrap();
+    state.inventory.apps[kodi].icon =
+        Some(crate::app_artwork::Source::new("org.xbmc.kodi", &json!({})));
+    state.preferences.favorites = Some(vec!["netflix".into(), "org.xbmc.kodi".into()]);
+    let assets = view::Assets {
+        root: PathBuf::new(),
+        version: "test".into(),
+        metrics: BTreeMap::new(),
+        artwork: crate::app_artwork::Service::for_tests(|_| Some(card([[0xe6, 0xe6, 0xe6]; 2]))),
+    };
+    let render = |state: &State| {
+        let navigation = view::navigation(&assets, state.preferences.language);
+        view::scene_with_pill(
+            state,
+            &assets,
+            navigation.items[state.page_index()].x,
+            navigation.items[state.page_index()].w,
+            time::OffsetDateTime::UNIX_EPOCH,
+        )
+    };
+    let source = state.inventory.apps[kodi].icon.clone().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while assets.artwork.get(&source).is_none() {
+        assets.artwork.poll();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "artwork worker did not answer"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let kodi_target = Target::App("org.xbmc.kodi".into());
+    let netflix = Target::App("netflix".into());
+    // The black layer on Kodi's card, if any: a rounded shape over the tile's hit area.
+    let layer = |state: &State| {
+        let scene = render(state);
+        let hit = scene
+            .controls
+            .iter()
+            .find(|control| control.target == kodi_target)
+            .unwrap()
+            .rect;
+        scene.draw.iter().find_map(|draw| match draw {
+            crate::renderer::Draw::Shape(rect, radius, 0., color)
+                if *radius > 10.
+                    && (rect.x - hit.x).abs() < 1.
+                    && (rect.y - hit.y).abs() < 1.
+                    && color[..3] == [0., 0., 0.] =>
+            {
+                Some(color[3])
+            }
+            _ => None,
+        })
+    };
+    state.focus = netflix.clone();
+    state.tick();
+    assert_eq!(layer(&state), None, "off by default");
+    // Home → Tone down bright tiles.
+    state.open(2);
+    state.focus = Target::Setting(TONE_DOWN_ROW);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.tone_down_tiles);
+    state.open(0);
+    state.focus = netflix;
+    state.tick();
+    let alpha = layer(&state).expect("the light card is darkened");
+    assert!((alpha - card([[0xe6, 0xe6, 0xe6]; 2]).tone_down()).abs() < 0.001);
+    // Selected, it shows its true colours.
+    state.focus = kodi_target.clone();
+    state.tick();
+    assert_eq!(layer(&state), None);
+}
+
+#[test]
+fn settings_and_the_drawer_show_the_wallpaper_blurred_dimmed_or_as_it_is() {
+    use crate::model::MenuBackdrop;
+    use crate::state::MENU_BACKDROP_ROW;
+    let mut state = ready();
+    state.preferences.reduced_motion = true;
+    let assets = view::Assets {
+        root: PathBuf::new(),
+        version: "test".into(),
+        metrics: BTreeMap::new(),
+        artwork: crate::app_artwork::Service::new(false),
+    };
+    let (wallpaper, _) = assets.background(&state, &state.preferences.background);
+    let soft = "/tmp/backdrop/soft.png".to_string();
+    state.blurred = Some((wallpaper.clone(), soft.clone()));
+    let full = |rect: &crate::state::Rect| {
+        rect.x <= 0. && rect.y <= 0. && rect.w >= 1920. && rect.h >= 1080.
+    };
+    // What the scene lays over (or in place of) the wallpaper: the soft copy's opacity, and
+    // the darkest full-screen layer's.
+    let backdrop = |state: &State| {
+        let scene = scene(state);
+        let soft_copy = scene.draw.iter().find_map(|draw| match draw {
+            crate::renderer::Draw::Image(path, rect, _, false) if *path == soft && full(rect) => {
+                Some(1.)
+            }
+            crate::renderer::Draw::TintedImage(path, rect, _, false, tint)
+                if *path == soft && full(rect) =>
+            {
+                Some(tint[3])
+            }
+            _ => None,
+        });
+        let dim = scene
+            .draw
+            .iter()
+            .filter_map(|draw| match draw {
+                crate::renderer::Draw::Shape(rect, 0., _, color) if full(rect) => Some(color[3]),
+                _ => None,
+            })
+            .fold(0f32, f32::max);
+        let sharp = scene.draw.iter().any(|draw| match draw {
+            crate::renderer::Draw::Image(path, _, _, _)
+            | crate::renderer::Draw::TintedImage(path, _, _, _, _) => *path == wallpaper,
+            _ => false,
+        });
+        (soft_copy, dim, sharp)
+    };
+    // Home shows the wallpaper as it is.
+    state.tick();
+    assert_eq!(backdrop(&state), (None, 0., true));
+    // Settings (Home section): the soft copy in place of the wallpaper, lightly darkened.
+    state.open(2);
+    state.tick();
+    let (soft_copy, dim, sharp) = backdrop(&state);
+    assert_eq!(soft_copy, Some(1.));
+    assert!((0.1..0.4).contains(&dim), "{dim}");
+    assert!(
+        !sharp,
+        "the sharp wallpaper is not drawn under an opaque soft copy"
+    );
+    // Settings → Background shows the wallpapers as they are.
+    state.section = crate::state::BACKGROUND_SECTION;
+    state.tick();
+    assert_eq!(backdrop(&state), (None, 0., true));
+    // The app drawer is soft too.
+    state.open(1);
+    state.tick();
+    assert_eq!(backdrop(&state).0, Some(1.));
+    // Until the soft copy of this wallpaper is ready, the drawer is dimmed instead.
+    state.blurred = Some(("another.jpg".into(), soft.clone()));
+    let (soft_copy, dim, sharp) = backdrop(&state);
+    assert_eq!(soft_copy, None);
+    assert!(dim >= 0.4 && sharp);
+    state.blurred = Some((wallpaper.clone(), soft.clone()));
+    // Background → Options → Behind menus: Dimmed, then As is, then Blurred again.
+    state.open(2);
+    state.section = crate::state::BACKGROUND_SECTION;
+    state.subpage = Some(crate::state::Subpage::WallpaperOptions);
+    state.focus = Target::Setting(MENU_BACKDROP_ROW);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.menu_backdrop, MenuBackdrop::Dimmed);
+    state.open(1);
+    state.tick();
+    let (soft_copy, dim, sharp) = backdrop(&state);
+    assert_eq!(soft_copy, None);
+    assert!(dim >= 0.4 && sharp);
+    state.preferences.menu_backdrop = MenuBackdrop::AsIs;
+    state.tick();
+    assert_eq!(backdrop(&state), (None, 0., true));
+}
+
+#[test]
+fn the_menu_backdrop_fades_in_and_out_with_the_page() {
+    let mut state = ready();
+    state.preferences.reduced_motion = false;
+    state.tick();
+    assert_eq!(state.backdrop_mix(), 0.);
+    state.open(2);
+    state.tick();
+    assert!(state.backdrop_mix() < 0.5, "it starts fading in");
+    assert!(state.transitioning());
+    std::thread::sleep(crate::state::BACKDROP_FADE + std::time::Duration::from_millis(20));
+    state.tick();
+    assert_eq!(state.backdrop_mix(), 1.);
+    state.open(0);
+    state.tick();
+    assert!(state.backdrop_mix() > 0.5, "it starts fading out");
+    std::thread::sleep(crate::state::BACKDROP_FADE + std::time::Duration::from_millis(20));
+    state.tick();
+    assert_eq!(state.backdrop_mix(), 0.);
+    // With reduced motion it changes at once.
+    state.preferences.reduced_motion = true;
+    state.open(2);
+    state.tick();
+    assert_eq!(state.backdrop_mix(), 1.);
 }
 
 #[test]

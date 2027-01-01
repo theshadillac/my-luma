@@ -635,6 +635,77 @@ impl WallpaperTint {
     }
 }
 
+/// How see-through Home's app tiles are around the selected one (fork option, 1.31.0). It
+/// replaced the on/off "Dim other apps", whose "on" is `Strong`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TileTransparency {
+    #[default]
+    Off,
+    Light,
+    Medium,
+    Strong,
+}
+
+impl TileTransparency {
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Off => "stateOff",
+            Self::Light => "levelLight",
+            Self::Medium => "levelMedium",
+            Self::Strong => "levelStrong",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Light,
+            Self::Light => Self::Medium,
+            Self::Medium => Self::Strong,
+            Self::Strong => Self::Off,
+        }
+    }
+
+    /// Opacity of the tiles that are not selected.
+    pub fn alpha(self) -> f32 {
+        match self {
+            Self::Off => 1.,
+            Self::Light => 0.8,
+            Self::Medium => 0.64,
+            Self::Strong => 0.48,
+        }
+    }
+}
+
+/// What lies behind Settings and the app drawer (fork option, 1.31.0): a soft copy of the
+/// wallpaper, the wallpaper darkened, or the wallpaper as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuBackdrop {
+    #[default]
+    Blurred,
+    Dimmed,
+    AsIs,
+}
+
+impl MenuBackdrop {
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Blurred => "backdropBlurred",
+            Self::Dimmed => "backdropDimmed",
+            Self::AsIs => "backdropAsIs",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Blurred => Self::Dimmed,
+            Self::Dimmed => Self::AsIs,
+            Self::AsIs => Self::Blurred,
+        }
+    }
+}
+
 /// How strongly the darkening gradient shades the wallpaper when it is on (fork option).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -862,7 +933,17 @@ pub struct Preferences {
     /// With Spotlight on, the drawer opens on Spotlight instead of the apps (fork option).
     pub spotlight_first: bool,
     /// On Home, the other app tiles turn translucent around the selected one (fork option).
+    /// Since 1.31.0 it follows `tile_transparency` (on = any level), so an older Lume read the
+    /// same settings as "Dim other apps" on or off.
     pub dim_others: bool,
+    /// How translucent the other tiles are; unset in settings from before 1.31.0, which then
+    /// read `dim_others` (on = Strong). Read it through `tile_transparency()`.
+    pub tile_transparency: Option<TileTransparency>,
+    /// Light tile cards (an icon with a light background, like YouTube TV's) are darkened to
+    /// sit with the rest of the row; the selected tile shows its true colours (1.31.0).
+    pub tone_down_tiles: bool,
+    /// Behind Settings and the app drawer (1.31.0).
+    pub menu_backdrop: MenuBackdrop,
     /// Spotlight's rows in the user's order, by row id; rows not listed keep Lume's order.
     pub spotlight_order: Vec<String>,
     /// Spotlight rows the user turned off, by row id.
@@ -973,6 +1054,9 @@ impl Default for Preferences {
             spotlight: false,
             spotlight_first: false,
             dim_others: false,
+            tile_transparency: None,
+            tone_down_tiles: false,
+            menu_backdrop: MenuBackdrop::default(),
             spotlight_order: Vec::new(),
             watchlist_genres: Vec::new(),
             spotlight_showcase: false,
@@ -1122,6 +1206,22 @@ impl Preferences {
     /// An app's custom name, if one is saved (B191).
     pub fn app_name(&self, id: &str) -> Option<&str> {
         self.app_names.get(id).map(String::as_str)
+    }
+
+    /// How translucent Home's other tiles are: the saved level, or for settings from before
+    /// 1.31.0 the old "Dim other apps" (on = Strong).
+    pub fn tile_transparency(&self) -> TileTransparency {
+        self.tile_transparency.unwrap_or(if self.dim_others {
+            TileTransparency::Strong
+        } else {
+            TileTransparency::Off
+        })
+    }
+
+    /// Saves a transparency level, keeping the old "Dim other apps" in step for older versions.
+    pub fn set_tile_transparency(&mut self, level: TileTransparency) {
+        self.tile_transparency = Some(level);
+        self.dim_others = level != TileTransparency::Off;
     }
 
     /// The name Lume shows for `app`: its custom name, otherwise its own title.

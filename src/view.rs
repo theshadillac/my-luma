@@ -59,7 +59,7 @@ impl Assets {
 
     /// The wallpaper as drawn: the plain photo, then (when the gradient is on) the shaded
     /// one over it at the chosen strength. Strong is the shaded image alone.
-    fn background(&self, state: &State, id: &str) -> (String, Option<(String, f32)>) {
+    pub fn background(&self, state: &State, id: &str) -> (String, Option<(String, f32)>) {
         let (plain, shaded) = if let Some(item) = state.wallpapers.iter().find(|item| item.id == id)
         {
             (item.unshaded_image(), item.image())
@@ -603,6 +603,32 @@ pub fn scene_with_pill(
 ) -> Scene {
     let mut out = Scene::new();
     let screen = Rect::new(0., 0., 1920., 1080.);
+    // Settings and the app drawer: the wallpaper soft or dimmed behind them (1.31.0). Fully
+    // in, the soft copy is drawn in place of the wallpaper and its weather.
+    let backdrop_mix = state.backdrop_mix();
+    let soft_copy = (state.preferences.menu_backdrop == crate::model::MenuBackdrop::Blurred)
+        .then(|| {
+            let (wallpaper, _) = assets.background(state, &state.preferences.background);
+            state
+                .blurred
+                .as_ref()
+                .filter(|(source, _)| *source == wallpaper)
+                .map(|(_, copy)| copy.clone())
+        })
+        .flatten();
+    let backdrop_dim = if soft_copy.is_some() {
+        BACKDROP_SOFT_DIM
+    } else {
+        BACKDROP_DIM
+    };
+    if backdrop_mix >= 1.
+        && let Some(copy) = &soft_copy
+        && state.previous_background.is_none()
+    {
+        out.image(copy.clone(), screen, 0., false);
+        out.shape(screen, 0., c(BACKDROP_COLOR, backdrop_dim));
+        return scene_content(out, state, assets, now, pill_x, pill_width);
+    }
     let mut layers = |id: &str, alpha: f32| {
         let (base, shade) = assets.background(state, id);
         if alpha >= 1. {
@@ -658,6 +684,36 @@ pub fn scene_with_pill(
         );
     }
     weather_effect(&mut out, state, now);
+    if backdrop_mix > 0. {
+        if let Some(copy) = &soft_copy {
+            out.draw.push(Draw::TintedImage(
+                copy.clone(),
+                screen,
+                0.,
+                false,
+                [1., 1., 1., backdrop_mix],
+            ));
+        }
+        out.shape(screen, 0., c(BACKDROP_COLOR, backdrop_dim * backdrop_mix));
+    }
+    scene_content(out, state, assets, now, pill_x, pill_width)
+}
+
+/// The dark layer over the soft copy, and over the plain wallpaper when dimmed (or while the
+/// soft copy of a new wallpaper is still being made).
+const BACKDROP_COLOR: u32 = 0x05070c;
+const BACKDROP_SOFT_DIM: f32 = 0.24;
+const BACKDROP_DIM: f32 = 0.52;
+
+/// Everything over the wallpaper: the page, its notices and the navigation.
+fn scene_content(
+    mut out: Scene,
+    state: &State,
+    assets: &Assets,
+    now: OffsetDateTime,
+    pill_x: f32,
+    pill_width: f32,
+) -> Scene {
     let content_start = out.draw.len();
     if recents_replaces_page(state) {
         out.shape(
@@ -1444,6 +1500,23 @@ fn tile(
         state.preferences.language,
         19.2,
     );
+    // Tone down bright tiles: a light card is darkened to sit with the row, and shows its true
+    // colours as it is selected (with the lift, or at once without it).
+    if state.preferences.tone_down_tiles
+        && let Some(darken) = tone_down(assets, app)
+    {
+        let shown = if state.preferences.tile_lift && !state.preferences.reduced_motion {
+            lift
+        } else if focused {
+            1.
+        } else {
+            0.
+        };
+        let alpha = darken * (1. - shown);
+        if alpha > 0.002 {
+            out.shape(rect, 19.2, c(0x000000, alpha));
+        }
+    }
     if pinned {
         favorite_badge(out, assets, rect, favorite_color);
     }
@@ -1512,11 +1585,16 @@ fn tile(
             true,
         );
     }
-    // Moving a tile, or on Home with "Dim other apps": every tile but the selected one is
+    // Moving a tile, or on Home with App transparency: every tile but the selected one is
     // translucent, all of them while the focus is elsewhere on Home.
-    let dim_home = state.page == Page::Home && state.preferences.dim_others && !focused;
-    if (state.moving.is_some() && state.moving.as_ref() != Some(&app.id)) || dim_home {
+    let transparency = state.preferences.tile_transparency();
+    if state.moving.is_some() && state.moving.as_ref() != Some(&app.id) {
         out.fade(start, 0.48, 1.);
+    } else if state.page == Page::Home
+        && !focused
+        && transparency != crate::model::TileTransparency::Off
+    {
+        out.fade(start, transparency.alpha(), 1.);
     }
 }
 
@@ -1528,6 +1606,18 @@ fn favorite_badge(out: &mut Scene, assets: &Assets, card: Rect, color: Color) {
 /// Shared card artwork for Home, Apps and Recents. Curated vectors always take
 /// precedence over installed artwork, with the same relative logo proportions.
 /// `title`: the name Lume shows for the app (a custom one, B191), drawn on faces without a logo.
+/// The black layer's opacity that tones down this app's card, if it is a light one: only
+/// installed icons have light cards (Lume's own cards all stay under the cap; Prime Video's
+/// blue, the lightest, is about 0.42).
+fn tone_down(assets: &Assets, app: &App) -> Option<f32> {
+    if crate::branding::for_key(&app.brand).is_some() {
+        return None;
+    }
+    let artwork = assets.artwork.get(app.icon.as_ref()?)?;
+    let darken = artwork.tone_down();
+    (darken > 0.).then_some(darken)
+}
+
 fn app_face(
     out: &mut Scene,
     assets: &Assets,
@@ -4986,9 +5076,16 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                 ),
                 (
                     DIM_OTHERS_ROW,
-                    "dimOthers",
+                    "appTransparency",
                     "eye",
-                    Some(if state.preferences.dim_others {
+                    Some(language.t(state.preferences.tile_transparency().label_key())),
+                    false,
+                ),
+                (
+                    crate::state::TONE_DOWN_ROW,
+                    "toneDownTiles",
+                    "eye",
+                    Some(if state.preferences.tone_down_tiles {
                         language.t("stateOn")
                     } else {
                         language.t("stateOff")
@@ -5142,6 +5239,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets, now: Offset
                     "wallpaperTint",
                     "weather-sun",
                     Some(language.t(state.preferences.wallpaper_tint.label_key())),
+                    false,
+                ),
+                (
+                    crate::state::MENU_BACKDROP_ROW,
+                    "menuBackdrop",
+                    "sparkles",
+                    Some(language.t(state.preferences.menu_backdrop.label_key())),
                     false,
                 ),
                 (

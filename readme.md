@@ -128,7 +128,7 @@ https://github.com/ecklf/lg-luma/releases/latest/download/repo.json
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.theshadillac.lume_1.30.1_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.theshadillac.lume_1.31.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -266,6 +266,17 @@ Toggle **Gradient** beside **Rotation** to turn background shading on or off. It
 and remembers your choice. Older uploads without an unshaded copy keep their full-resolution
 shaded image. This does not change LG's launch splash.
 
+**Background → Options → Behind Settings & drawer** chooses what lies behind Settings and the app
+drawer: **Blurred** (the default, a soft copy of the wallpaper), **Dimmed** or **As is**. Settings →
+Background itself always shows the wallpapers as they are.
+
+### App tiles
+
+**Settings → Home → App transparency** (Off, Light, Medium, Strong) makes Home's other tiles
+see-through around the selected one. **Tone down bright tiles** darkens a tile whose icon has a
+light background, such as YouTube TV's, so it sits with the rest of the row; the selected tile
+shows its true colours.
+
 ### Input icons
 
 Open **Settings → Widgets → Inputs**, select an input, then choose
@@ -329,7 +340,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.theshadillac.lume_1.30.1_arm.ipk
+dist/com.theshadillac.lume_1.31.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

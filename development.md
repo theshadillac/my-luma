@@ -435,6 +435,27 @@ routes over loopback, with a fake installer that downloads the loopback copy and
 `await-app-manager` waits for the modal's link in scripted runs. Verify on the TV: an install from a
 link and from a file, an uninstall, and that Open ends the page.
 
+## Menu backdrop and tile options
+
+Settings and the app drawer lay the wallpaper soft or dimmed behind themselves (1.31,
+`preferences.menu_backdrop`, Background → Options): `src/backdrop.rs` makes a 192×108 copy of the
+current wallpaper (the middle at 16:9, area-averaged, three box-blur passes with repeated edges)
+on a short-lived thread, named by the file's path, size and modification time and kept in
+`backdrop/` beside the preferences (the newest 12). The renderer draws it stretched over the
+screen, where linear filtering smooths it the rest of the way; fully in, it is drawn in place of
+the wallpaper and its weather, with a dark layer at 0.24. Dimmed, or while the copy of a new
+wallpaper is still being made, the dark layer is 0.52. It eases in and out over 280 ms
+(`State::backdrop_mix`, at once with reduced motion) and is left out on Settings → Background. A
+file that can't be read is logged once and not tried again.
+
+Settings → Home → App transparency (`preferences.tile_transparency`) replaced the on/off "Dim other
+apps": Off, Light 0.8, Medium 0.64, Strong 0.48 for Home's other tiles; settings from before 1.31
+read `dim_others` (on = Strong), and a level chosen writes `dim_others` too, so an older Lume reads
+it as on or off. Tone down bright tiles (`preferences.tone_down_tiles`) lays black over an installed
+icon's card whose lightness (the two backdrop stops' luminance, gamma-encoded) is above
+`app_artwork::TONED_LIGHTNESS` (0.55), bringing it down to that; it lifts off with the selected
+tile's lift.
+
 ## Shortcut editing on a phone or computer
 
 **Settings → Widgets → Shortcuts → Configure** opens the same QR modal as the wallpaper

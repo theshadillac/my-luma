@@ -3,6 +3,7 @@ mod app_artwork;
 mod app_manager;
 #[path = "app-updates.rs"]
 mod app_updates;
+mod backdrop;
 #[path = "picture-cache.rs"]
 mod picture_cache;
 // Used by the TV build's Home lifecycle; the host build compiles it for its tests.
@@ -980,6 +981,13 @@ fn run() -> Result<(), String> {
         app_manager::live_install,
     )?;
     let mut app_manager_apps = Vec::new();
+    // Soft copies of the wallpaper for Settings and the drawer, kept beside the preferences.
+    let mut backdrop_service = backdrop::Service::new(
+        preferences_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("backdrop"),
+    );
     if options.test_extra_apps > 0 {
         eprintln!(
             "Luma scroll preview: explicit {}-app expansion; preferences {}",
@@ -1343,6 +1351,27 @@ fn run() -> Result<(), String> {
             state.dirty = true;
         }
         state.tick();
+        // The soft copy of the wallpaper is made as soon as the wallpaper is known, so it is
+        // ready before Settings or the drawer first opens.
+        if state.preferences.menu_backdrop == model::MenuBackdrop::Blurred {
+            let (wallpaper, _) = assets.background(&state, &state.preferences.background);
+            if state
+                .blurred
+                .as_ref()
+                .is_none_or(|(source, _)| *source != wallpaper)
+            {
+                backdrop_service.request(&wallpaper);
+            }
+        }
+        while let Some((source, result)) = backdrop_service.poll() {
+            match result {
+                Ok(copy) => {
+                    state.blurred = Some((source, copy.to_string_lossy().into_owned()));
+                    state.dirty = true;
+                }
+                Err(error) => eprintln!("Lume backdrop {source}: {error}"),
+            }
+        }
         // Opening Settings → Background imports any images waiting in the import folder.
         let in_backgrounds = state.page == state::Page::Settings && state.section == 1;
         if in_backgrounds && !was_in_backgrounds {

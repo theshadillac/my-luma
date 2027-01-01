@@ -202,7 +202,28 @@ pub struct Artwork {
     pub backdrop: [[u8; 3]; 2],
 }
 
+/// How light a card may look with "Tone down bright tiles" on: about #8c8c8c, in gamma-encoded
+/// terms, so a dark logo on it keeps a strong contrast (black on it is about 6:1).
+pub const TONED_LIGHTNESS: f32 = 0.55;
+
 impl Artwork {
+    /// The opacity of the black layer that brings a light card down to `TONED_LIGHTNESS`; 0 for
+    /// a card already that dark. Black over a card scales its gamma-encoded colours, so the
+    /// logo darkens with it and keeps its contrast against the card (1.31.0).
+    pub fn tone_down(&self) -> f32 {
+        let lightness = self
+            .backdrop
+            .iter()
+            .map(|&stop| luminance(stop).powf(1. / 2.2))
+            .sum::<f32>()
+            / 2.;
+        if lightness > TONED_LIGHTNESS {
+            1. - TONED_LIGHTNESS / lightness
+        } else {
+            0.
+        }
+    }
+
     /// The badge sits outside the inset icon, directly over this card gradient.
     pub fn dark_badge(&self, y: f32) -> bool {
         let y = y.clamp(0., 1.);
@@ -694,6 +715,12 @@ impl Service {
             cache: RefCell::default(),
             prefetch: RefCell::default(),
         }
+    }
+
+    /// A service whose worker answers every request with `loader` (tests of the views).
+    #[cfg(test)]
+    pub fn for_tests(loader: impl Fn(&Source) -> Option<Artwork> + Send + 'static) -> Self {
+        Self::with_loader(true, loader)
     }
 
     pub fn get(&self, source: &Source) -> Option<Arc<Artwork>> {

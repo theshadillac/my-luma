@@ -49,6 +49,7 @@ pub fn section_rows(section: usize, preferences: &Preferences) -> Vec<usize> {
                 LANDING_ROW,
                 TILE_LIFT_ROW,
                 DIM_OTHERS_ROW,
+                TONE_DOWN_ROW,
                 POWER_ON_ROW,
                 MORE_APPS_ROW,
             ]
@@ -104,6 +105,7 @@ pub fn wallpaper_option_rows(preferences: &Preferences) -> Vec<usize> {
     let mut rows = vec![
         DAY_NIGHT_ROW,
         WALLPAPER_TINT_ROW,
+        MENU_BACKDROP_ROW,
         WEATHER_EFFECTS_ROW,
         HOLIDAYS_ROW,
     ];
@@ -156,6 +158,10 @@ pub const SPOTLIGHT_ROW: usize = 32;
 pub const SPOTLIGHT_FIRST_ROW: usize = 33;
 /// Home: the other tiles turn translucent around the selected one.
 pub const DIM_OTHERS_ROW: usize = 34;
+/// Home: Tone down bright tiles (fork, 1.31.0).
+pub const TONE_DOWN_ROW: usize = 47;
+/// Background → Options: what lies behind Settings and the app drawer (fork, 1.31.0).
+pub const MENU_BACKDROP_ROW: usize = 48;
 /// App drawer: Spotlight's row chooser.
 pub const SPOTLIGHT_ROWS_ROW: usize = 35;
 /// App drawer: Spotlight's layout, rows or showcase.
@@ -207,6 +213,8 @@ const QUICK_TOGGLES: [Target; 6] = [
 ];
 /// Changing page (Home, the app drawer, Settings) eases the new page in, in seconds.
 pub const PAGE_MOTION: f32 = 0.42;
+/// How long the soft or dimmed wallpaper takes to come in behind Settings and the drawer.
+pub const BACKDROP_FADE: Duration = Duration::from_millis(280);
 /// How long the selected tile takes to grow and lift (and the previous one to settle).
 pub const TILE_LIFT_TIME: f32 = 0.18;
 /// The ambient screen's delay choices, in minutes; 0 is off.
@@ -687,6 +695,11 @@ pub struct State {
     pub waking: Option<Waking>,
     /// The page just entered and when, while it eases in.
     pub page_motion: Option<(Page, Instant)>,
+    /// The soft copy of a wallpaper for Settings and the drawer: the wallpaper's path and the
+    /// copy's (set by the main loop from `backdrop::Service`).
+    pub blurred: Option<(String, String)>,
+    /// Whether the menu backdrop is wanted, where its fade started from and when it started.
+    backdrop: (bool, f32, Instant),
     /// The favourite the app drawer was opened from, focused again when it closes.
     drawer_return: Option<Target>,
     /// Ambient started from the quick panel, whatever its idle timer.
@@ -789,6 +802,8 @@ impl State {
             ambient_drawn: None,
             waking: None,
             page_motion: None,
+            blurred: None,
+            backdrop: (false, 0., Instant::now()),
             drawer_return: None,
             ambient_manual: false,
             ambient_armed: false,
@@ -1110,6 +1125,14 @@ impl State {
     }
 
     pub fn tick(&mut self) {
+        let wanted = self.backdrop_wanted();
+        if wanted != self.backdrop.0 {
+            self.backdrop = (wanted, self.backdrop_mix(), Instant::now());
+            self.dirty = true;
+        }
+        if self.backdrop_fading() {
+            self.dirty = true;
+        }
         if self.focus != self.lift_focus.0 {
             let rising = self.tile_lift(&self.focus.clone());
             let settling = self.tile_lift(&self.lift_focus.0.clone());
@@ -1296,6 +1319,7 @@ impl State {
             || self.ambient_fading()
             || self.waking.is_some()
             || self.page_motion.is_some()
+            || self.backdrop_fading()
             || self.lift_moving()
             || (!self.preferences.reduced_motion
                 && self
@@ -1666,6 +1690,37 @@ impl State {
         self.focus = Target::Nav(2);
         self.pressed = None;
         self.dirty = true;
+    }
+
+    /// Settings and the app drawer lay the wallpaper soft or dimmed behind themselves, except
+    /// Settings → Background, where the wallpapers are chosen and shown as they are (1.31.0).
+    pub fn backdrop_wanted(&self) -> bool {
+        self.preferences.menu_backdrop != crate::model::MenuBackdrop::AsIs
+            && match self.page {
+                Page::Home => false,
+                Page::Apps => true,
+                Page::Settings => self.section != BACKGROUND_SECTION,
+            }
+    }
+
+    /// How far the menu backdrop is in, 0 to 1: it eases in and out over `BACKDROP_FADE`, and
+    /// changes at once with reduced motion.
+    pub fn backdrop_mix(&self) -> f32 {
+        let (wanted, from, since) = self.backdrop;
+        let target = if wanted { 1. } else { 0. };
+        if self.preferences.reduced_motion {
+            return target;
+        }
+        let t = (since.elapsed().as_secs_f32() / BACKDROP_FADE.as_secs_f32()).min(1.);
+        let eased = 1. - (1. - t) * (1. - t);
+        from + (target - from) * eased
+    }
+
+    fn backdrop_fading(&self) -> bool {
+        let (wanted, from, since) = self.backdrop;
+        !self.preferences.reduced_motion
+            && since.elapsed() < BACKDROP_FADE
+            && from != if wanted { 1. } else { 0. }
     }
 
     /// Starts easing in the page just entered (not with reduced motion).
@@ -5749,7 +5804,16 @@ impl State {
                     }
                     GLASS_CLOCK_ROW => self.preferences.glass_clock = !self.preferences.glass_clock,
                     TILE_LIFT_ROW => self.preferences.tile_lift = !self.preferences.tile_lift,
-                    DIM_OTHERS_ROW => self.preferences.dim_others = !self.preferences.dim_others,
+                    DIM_OTHERS_ROW => {
+                        let next = self.preferences.tile_transparency().next();
+                        self.preferences.set_tile_transparency(next)
+                    }
+                    TONE_DOWN_ROW => {
+                        self.preferences.tone_down_tiles = !self.preferences.tone_down_tiles
+                    }
+                    MENU_BACKDROP_ROW => {
+                        self.preferences.menu_backdrop = self.preferences.menu_backdrop.next()
+                    }
                     MUSIC_ROW => {
                         self.preferences.music = !self.preferences.music;
                         self.music_paused = false;
